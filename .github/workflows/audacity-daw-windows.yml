@@ -1,0 +1,95 @@
+name: Audacity-DAW Windows-Build
+
+# Baut eine Testfassung fuer Windows (64 Bit).
+# Startet automatisch bei jeder Aenderung am Zweig audacity-3.7.9
+# und kann zusaetzlich von Hand gestartet werden ("Run workflow").
+#
+# Ergebnis: genau EIN Download namens "Audacity-DAW-Test-NNN".
+# NNN ist eine fortlaufende Nummer: die hoechste Nummer ist die neueste Fassung.
+# Im Ordner liegt ein leerer Unterordner "Portable Settings". Dadurch
+# speichert die Testfassung ihre Einstellungen dort und nicht in denen
+# der normal installierten Audacity.
+on:
+  push:
+    branches: [audacity-3.7.9]
+    paths-ignore: ["**.md", "CHANGELOG.txt", "LICENSE.txt", "au4/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: audacity-daw-windows
+  cancel-in-progress: true
+
+env:
+  BUILD_TYPE: RelWithDebInfo
+  CONFIGURATION_TYPES: RelWithDebInfo
+  BUILD_LEVEL: alpha
+
+jobs:
+  build_windows_x64:
+    name: Windows x64
+    runs-on: windows-2022
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+    - name: Abhaengigkeiten einrichten
+      uses: audacity/audacity-actions/dependencies@v7
+    - name: Konfigurieren
+      uses: audacity/audacity-actions/configure@v7
+      with:
+        generator: Visual Studio 17 2022
+        arch: x64
+        build_type: ${{ env.BUILD_TYPE }}
+        configuration_types: ${{ env.CONFIGURATION_TYPES }}
+        build_level: ${{ env.BUILD_LEVEL }}
+        cmake_options: |
+          -Daudacity_has_url_schemes_support=On
+          -Daudacity_has_audiocom_upload=On
+          -DCMAKE_SYSTEM_VERSION=10.0.22000.0
+    - name: Bauen
+      uses: audacity/audacity-actions/build@v7
+    - name: Verpacken
+      uses: audacity/audacity-actions/package@v7
+      with:
+        postfix: '-intern'
+    - name: Testordner zusammenstellen
+      id: stage
+      shell: pwsh
+      env:
+        COMMIT_MSG: ${{ github.event.head_commit.message }}
+      run: |
+        $nr = '{0:D3}' -f [int]'${{ github.run_number }}'
+        $name = "Audacity-DAW-Test-$nr"
+        $exe = Get-ChildItem -Path .build.x64/package -Recurse -Filter Audacity.exe |
+               Where-Object { $_.FullName -notmatch '_CPack_Packages' } |
+               Select-Object -First 1
+        if (-not $exe) { throw "Audacity.exe wurde im Paket nicht gefunden" }
+        $dest = Join-Path $env:RUNNER_TEMP "staging/$name"
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+        Copy-Item -Path (Join-Path $exe.DirectoryName '*') -Destination $dest -Recurse
+        New-Item -ItemType Directory -Force -Path (Join-Path $dest 'Portable Settings') | Out-Null
+        $commit = '${{ github.sha }}'.Substring(0,7)
+        $info = @(
+          "Audacity-DAW Testfassung $nr",
+          "Gebaut am: $(Get-Date -Format 'dd.MM.yyyy HH:mm') (UTC)",
+          "Code-Stand: $commit",
+          "Aenderung: $(($env:COMMIT_MSG -split "`n")[0])",
+          "",
+          "Nicht installieren: einfach Audacity.exe in diesem Ordner starten.",
+          "Einstellungen landen im Unterordner 'Portable Settings' und",
+          "beruehren die normal installierte Audacity nicht."
+        )
+        $info | Set-Content -Encoding UTF8 -Path (Join-Path $dest 'LIESMICH-Testfassung.txt')
+        "name=$name" >> $env:GITHUB_OUTPUT
+        "dir=$dest" >> $env:GITHUB_OUTPUT
+    - name: Interne Zwischendateien entfernen
+      uses: geekyeggo/delete-artifact@v5
+      with:
+        name: '*-intern'
+        failOnError: false
+    - name: Testfassung hochladen
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.stage.outputs.name }}
+        path: ${{ steps.stage.outputs.dir }}
+        if-no-files-found: error
+        retention-days: 30
