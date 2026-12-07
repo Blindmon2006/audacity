@@ -5,6 +5,7 @@ Adds MIDI import and export, using the portsmf library
 set( SOURCES
    ExportMIDI.cpp
    ImportMIDI.cpp
+   RecordMIDI.cpp
 )
 set( LIBRARIES PRIVATE
    Audacity

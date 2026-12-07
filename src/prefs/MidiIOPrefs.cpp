@@ -33,6 +33,7 @@ other settings.
 
 #include <portmidi.h>
 
+#include "MIDIRecord.h"
 #include "NoteTrack.h"
 #include "Prefs.h"
 #include "ShuttleGui.h"
@@ -83,9 +84,7 @@ void MidiIOPrefs::Populate()
 
    // Get current setting for devices
    mPlayDevice = MIDIPlaybackDevice.Read();
-#ifdef EXPERIMENTAL_MIDI_IN
    mRecordDevice = MIDIRecordingDevice.Read();
-#endif
 //   mRecordChannels = gPrefs->Read(wxT("/MidiIO/RecordChannels"), 2L);
 
    //------------------------- Main section --------------------
@@ -164,26 +163,20 @@ void MidiIOPrefs::PopulateOrExchange( ShuttleGui & S )
       S.EndMultiColumn();
    }
    S.EndStatic();
-#ifdef EXPERIMENTAL_MIDI_IN
    S.StartStatic(XO("Recording"));
    {
       S.StartMultiColumn(2);
       {
          S.Id(RecordID);
-         mRecord = S.AddChoice(XO("De&vice:"),
+         mRecord = S.AddChoice(XXO("MIDI &input:"),
                                {} );
-
-         S.Id(ChannelsID);
-         /*
-         mChannels = S.AddChoice(XO("&Channels:"),
-                                 wxEmptyString,
-                                 {} );
-         */
       }
       S.EndMultiColumn();
+      S.TieCheckBox(
+         XXO("&Listen to incoming MIDI through the playback device while recording"),
+         MIDIRecording::ThruSetting);
    }
    S.EndStatic();
-#endif
    S.EndScroller();
 
 }
@@ -197,9 +190,17 @@ void MidiIOPrefs::OnHost(wxCommandEvent & WXUNUSED(e))
    int nDevices = Pm_CountDevices();
 
    mPlay->Clear();
-#ifdef EXPERIMENTAL_MIDI_IN
    mRecord->Clear();
-#endif
+   mRecordValues.clear();
+
+   // Special choices come first, so they are always available
+   int recordSelection = 0;
+   mRecord->Append(_("All MIDI inputs"));
+   mRecordValues.push_back(MIDIRecording::AllDevicesValue);
+   mRecord->Append(_("None (no MIDI recording)"));
+   mRecordValues.push_back(MIDIRecording::NoDeviceValue);
+   if (mRecordDevice == MIDIRecording::NoDeviceValue)
+      recordSelection = 1;
 
    wxArrayStringEx playnames;
    wxArrayStringEx recordnames;
@@ -219,15 +220,13 @@ void MidiIOPrefs::OnHost(wxCommandEvent & WXUNUSED(e))
                mPlay->SetSelection(index);
             }
          }
-#ifdef EXPERIMENTAL_MIDI_IN
          if (info->input) {
             recordnames.push_back(name);
-            index = mRecord->Append(name, (void *) info);
-            if (device == mRecordDevice) {
-               mRecord->SetSelection(index);
-            }
+            index = mRecord->Append(name);
+            mRecordValues.push_back(device);
+            if (device == mRecordDevice)
+               recordSelection = index;
          }
-#endif
       }
    }
 
@@ -235,24 +234,23 @@ void MidiIOPrefs::OnHost(wxCommandEvent & WXUNUSED(e))
       playnames.push_back(_("No devices found"));
       mPlay->Append(playnames[0], (void *) NULL);
    }
-#ifdef EXPERIMENTAL_MIDI_IN
-   if (mRecord->GetCount() == 0) {
-      recordnames.push_back(_("No devices found"));
-      mRecord->Append(recordnames[0], (void *) NULL);
+   // A chosen device that is not connected now stays selectable
+   if (!mRecordDevice.empty() &&
+       mRecordDevice != MIDIRecording::AllDevicesValue &&
+       mRecordDevice != MIDIRecording::NoDeviceValue &&
+       !make_iterator_range(mRecordValues).contains(mRecordDevice)) {
+      recordSelection = mRecord->Append(
+         wxString::Format(_("%s (not connected)"), mRecordDevice));
+      mRecordValues.push_back(mRecordDevice);
    }
-#endif
+   recordnames.push_back(mRecord->GetString(0));
+   recordnames.push_back(mRecord->GetString(1));
    if (mPlay->GetCount() && mPlay->GetSelection() == wxNOT_FOUND) {
       mPlay->SetSelection(0);
    }
-#ifdef EXPERIMENTAL_MIDI_IN
-   if (mRecord->GetCount() && mRecord->GetSelection() == wxNOT_FOUND) {
-      mRecord->SetSelection(0);
-   }
-#endif
+   mRecord->SetSelection(recordSelection);
    ShuttleGui::SetMinSize(mPlay, playnames);
-#ifdef EXPERIMENTAL_MIDI_IN
    ShuttleGui::SetMinSize(mRecord, recordnames);
-#endif
 //   OnDevice(e);
 }
 
@@ -270,16 +268,15 @@ bool MidiIOPrefs::Commit()
             wxString(wxSafeConvertMB2WX(info->interf)),
             wxString(wxSafeConvertMB2WX(info->name))));
    }
-#ifdef EXPERIMENTAL_MIDI_IN
-   info = (const PmDeviceInfo *) mRecord->GetClientData(mRecord->GetSelection());
-   if (info) {
-      MidiRecordingDevice.Write(
-         wxString::Format(wxT("%s: %s"),
-            wxString(wxSafeConvertMB2WX(info->interf)),
-            wxString(wxSafeConvertMB2WX(info->name))));
+   {
+      const int selection = mRecord->GetSelection();
+      if (selection >= 0 && selection < (int)mRecordValues.size()) {
+         mRecordDevice = mRecordValues[selection];
+         MIDIRecordingDevice.Write(mRecordDevice);
+      }
    }
-#endif
    MIDISynthLatency_ms.Invalidate();
+   MIDIRecording::ThruSetting.Invalidate();
    return gPrefs->Flush();
 }
 

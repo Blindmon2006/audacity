@@ -21827,3 +21827,57 @@ msgstr "Spektralwerkzeuge"
 #: resources/EffectsMenuDefaults.xml
 msgid "Legacy"
 msgstr "Legacy"
+
+#: libraries/lib-note-track/MIDIRecord.cpp
+#, c-format
+msgid "The MIDI input \"%s\" could not be opened. Perhaps another program is using it."
+msgstr "Der MIDI-Eingang „%s“ konnte nicht geöffnet werden. Vielleicht benutzt ihn gerade ein anderes Programm."
+
+#: libraries/lib-note-track/MIDIRecord.cpp
+#, c-format
+msgid "The MIDI input \"%s\" was not found. Check the MIDI Devices preferences."
+msgstr "Der MIDI-Eingang „%s“ wurde nicht gefunden. Bitte die Einstellungen unter „MIDI-Geräte“ prüfen."
+
+#: modules/track-ui/mod-midi-import-export/RecordMIDI.cpp
+msgid "MIDI Recording"
+msgstr "MIDI-Aufnahme"
+
+#: modules/track-ui/mod-midi-import-export/RecordMIDI.cpp
+msgid "The recorded MIDI data could not be converted to a note track."
+msgstr "Die aufgenommenen MIDI-Daten konnten nicht in eine Notenspur umgewandelt werden."
+
+#: modules/track-ui/mod-midi-import-export/RecordMIDI.cpp
+msgid "Recorded MIDI"
+msgstr "MIDI aufgenommen"
+
+#: modules/track-ui/mod-midi-import-export/RecordMIDI.cpp
+msgid "Record MIDI"
+msgstr "MIDI-Aufnahme"
+
+#: modules/track-ui/mod-midi-import-export/RecordMIDI.cpp
+#, c-format
+msgid "MIDI recording: note track with %d note created"
+msgid_plural "MIDI recording: note track with %d notes created"
+msgstr[0] "MIDI-Aufnahme: Notenspur mit %d Note erstellt"
+msgstr[1] "MIDI-Aufnahme: Notenspur mit %d Noten erstellt"
+
+#: src/prefs/MidiIOPrefs.cpp
+msgid "MIDI &input:"
+msgstr "MIDI-&Eingang:"
+
+#: src/prefs/MidiIOPrefs.cpp
+msgid "&Listen to incoming MIDI through the playback device while recording"
+msgstr "Während der Aufnahme eingehendes MIDI über das Wiedergabegerät &mithören"
+
+#: src/prefs/MidiIOPrefs.cpp
+msgid "All MIDI inputs"
+msgstr "Alle MIDI-Eingänge"
+
+#: src/prefs/MidiIOPrefs.cpp
+msgid "None (no MIDI recording)"
+msgstr "Keiner (keine MIDI-Aufnahme)"
+
+#: src/prefs/MidiIOPrefs.cpp
+#, c-format
+msgid "%s (not connected)"
+msgstr "%s (nicht angeschlossen)"

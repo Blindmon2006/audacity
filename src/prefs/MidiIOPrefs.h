@@ -46,17 +46,15 @@ class MidiIOPrefs final : public PrefsPanel
    wxArrayStringEx mHostLabels;
 
    wxString mPlayDevice;
-#ifdef EXPERIMENTAL_MIDI_IN
    wxString mRecordDevice;
-#endif
+   //! Value to store for each entry of mRecord
+   wxArrayStringEx mRecordValues;
 //   long mRecordChannels;
 
    wxChoice *mHost;
    wxChoice *mPlay;
    wxTextCtrl *mLatency;
-#ifdef EXPERIMENTAL_MIDI_IN
    wxChoice *mRecord;
-#endif
 //   wxChoice *mChannels;
 
    DECLARE_EVENT_TABLE()

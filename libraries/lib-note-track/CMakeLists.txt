@@ -9,6 +9,8 @@ endif()
 set( SOURCES
    MIDIPlay.cpp
    MIDIPlay.h
+   MIDIRecord.cpp
+   MIDIRecord.h
    NoteTrack.cpp
    NoteTrack.h
    WrapAllegro.h
