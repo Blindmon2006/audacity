@@ -2,11 +2,13 @@
 #include "../CommonCommandFlags.h"
 #include "DeviceManager.h"
 #include "LabelTrack.h"
+#include "Metronome.h"
 #include "Prefs.h"
 #include "Project.h"
 #include "ProjectAudioIO.h"
 #include "../ProjectAudioManager.h"
 #include "ProjectHistory.h"
+#include "ProjectStatus.h"
 #include "../ProjectWindows.h"
 #include "../SelectUtilities.h"
 #include "../SoundActivatedRecord.h"
@@ -14,7 +16,9 @@
 #include "../TrackPanel.h"
 #include "../TransportUtilities.h"
 #include "UndoManager.h"
+#include "../prefs/PrefsDialog.h"
 #include "../prefs/RecordingPrefs.h"
+#include "../MenuCreator.h"
 #include "../prefs/TracksPrefs.h"
 #include "WaveTrack.h"
 #include "ViewInfo.h"
@@ -417,6 +421,34 @@ void OnToggleSoundActivated(const CommandContext &WXUNUSED(context) )
    ToolManager::ModifyAllProjectToolbarMenus();
 }
 
+// Audacity-DAW: switch the metronome on or off, also while playing
+void OnToggleMetronome(const CommandContext &context)
+{
+   auto &project = context.project;
+   const bool enabled = !Metronome::IsEnabled();
+   Metronome::SetEnabled(enabled);
+   const auto message = enabled
+      /* i18n-hint: spoken and shown when the metronome is switched on */
+      ? XO("Metronome on")
+      /* i18n-hint: spoken and shown when the metronome is switched off */
+      : XO("Metronome off");
+   ProjectStatus::Get(project).Set(message);
+   TrackFocus::Get(project).MessageForScreenReader(message);
+   ToolManager::ModifyAllProjectToolbarMenus();
+}
+
+// Audacity-DAW: open the preferences at the page with the metronome
+void OnMetronomeSettings(const CommandContext &context)
+{
+   auto &project = context.project;
+   GlobalPrefsDialog dialog(&GetProjectFrame(project), &project);
+   dialog.SelectPageByName(XO("Audio Settings").Translation());
+   if (!dialog.ShowModal())
+      return;
+   for (auto p : AllProjects{})
+      MenuCreator::Get(*p).RebuildMenuBar();
+}
+
 void OnTogglePlayRecording(const CommandContext &WXUNUSED(context) )
 {
    bool Duplex;
@@ -799,6 +831,17 @@ auto TransportMenu()
                   SetLoopOutTitle,
                   OnSetPlayRegionOut, AlwaysEnabledFlag )
             )
+         ),
+
+         // Audacity-DAW
+         Menu( wxT("Metronome"), XXO("&Metronome"),
+            Command( wxT("ToggleMetronome"), XXO("&Metronome On/Off"),
+               OnToggleMetronome, AlwaysEnabledFlag,
+               Options{ wxT("M") }.CheckTest(Metronome::EnabledSetting) ),
+            Command( wxT("MetronomeSettings"),
+               XXO("Metronome, Tempo and Time &Signature..."),
+               OnMetronomeSettings, AudioIONotBusyFlag(),
+               wxT("Alt+Shift+M") )
          ),
 
          Command( wxT("RescanDevices"), XXO("R&escan Audio Devices"),

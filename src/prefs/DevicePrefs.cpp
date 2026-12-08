@@ -45,6 +45,11 @@ other settings.
 #include "ShuttleGui.h"
 #include "DeviceManager.h"
 #include "ProjectRate.h"
+#include "Metronome.h"
+#include "ProjectHistory.h"
+#include "ProjectTimeSignature.h"
+#include "UndoManager.h"
+#include <wx/spinctrl.h>
 
 #include "QualityPrefs.h"
 #include "QualitySettings.h"
@@ -338,6 +343,38 @@ void DevicePrefs::PopulateOrExchange(ShuttleGui & S)
          S.AddUnits(XO("milliseconds"));
       }
       S.EndThreeColumn();
+   }
+   S.EndStatic();
+
+   // Audacity-DAW
+   S.StartStatic(XO("Metronome"));
+   {
+      S.TieCheckBox(XXO("&Metronome on (key M)"), Metronome::EnabledSetting);
+      S.TieCheckBox(XXO("Metronome while &recording"),
+         Metronome::WhileRecordingSetting);
+      S.StartMultiColumn(2);
+      {
+         S.TieSpinCtrl(XXO("Metronome v&olume (percent):"),
+            Metronome::VolumeSetting,
+            Metronome::MaxVolume, Metronome::MinVolume);
+         if (mProject) {
+            const auto &timeSignature = ProjectTimeSignature::Get(*mProject);
+            mTempo = S.AddSpinCtrl(
+               XXO("&Tempo of this project (beats per minute):"),
+               static_cast<int>(timeSignature.GetTempo() + 0.5), 999, 1);
+            mBeatsPerBar = S.AddSpinCtrl(
+               XXO("Time signature, beats per b&ar:"),
+               timeSignature.GetUpperTimeSignature(), 32, 1);
+            const int lower = timeSignature.GetLowerTimeSignature();
+            const int unitIndex =
+               lower == 2 ? 0 : lower == 8 ? 2 : lower == 16 ? 3 : 1;
+            mBeatUnit = S.AddChoice(XXO("Time signature, beat &unit:"),
+               { Verbatim("2"), Verbatim("4"), Verbatim("8"),
+                 Verbatim("16") },
+               unitIndex);
+         }
+      }
+      S.EndMultiColumn();
    }
    S.EndStatic();
 
@@ -642,7 +679,31 @@ bool DevicePrefs::Commit()
       else
          projectRate.SetRate(mSampleRateValues[mProjectSampleRates->GetSelection()]);
    }
-   
+
+   // Audacity-DAW metronome
+   Metronome::EnabledSetting.Invalidate();
+   Metronome::VolumeSetting.Invalidate();
+   Metronome::WhileRecordingSetting.Invalidate();
+   Metronome::UpdateFromSettings();
+   if (mProject && mTempo && mBeatsPerBar && mBeatUnit) {
+      auto &timeSignature = ProjectTimeSignature::Get(*mProject);
+      static const int units[] = { 2, 4, 8, 16 };
+      const int unitIndex = mBeatUnit->GetSelection();
+      const int lower = (unitIndex >= 0 && unitIndex < 4)
+         ? units[unitIndex] : timeSignature.GetLowerTimeSignature();
+      const double tempo = mTempo->GetValue();
+      const int upper = mBeatsPerBar->GetValue();
+      if (tempo != timeSignature.GetTempo() ||
+          upper != timeSignature.GetUpperTimeSignature() ||
+          lower != timeSignature.GetLowerTimeSignature()) {
+         timeSignature.SetTempo(tempo);
+         timeSignature.SetUpperTimeSignature(upper);
+         timeSignature.SetLowerTimeSignature(lower);
+         ProjectHistory::Get(*mProject).PushState(
+            XO("Tempo Changed"), XO("Tempo Changed"), UndoPush::CONSOLIDATE);
+      }
+   }
+
    return true;
 }
 

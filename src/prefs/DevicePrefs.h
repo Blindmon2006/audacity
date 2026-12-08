@@ -51,6 +51,11 @@ class DevicePrefs final : public PrefsPanel
 
    AudacityProject* mProject;
 
+   // Audacity-DAW metronome: project tempo and time signature
+   class wxSpinCtrl *mTempo{ nullptr };
+   class wxSpinCtrl *mBeatsPerBar{ nullptr };
+   wxChoice *mBeatUnit{ nullptr };
+
    TranslatableStrings mHostNames;
    wxArrayStringEx mHostLabels;
 

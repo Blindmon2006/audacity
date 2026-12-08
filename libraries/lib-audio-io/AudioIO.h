@@ -205,6 +205,9 @@ public:
    void UpdateTimePosition(
       unsigned long framesPerBuffer
    );
+   //! Audacity-DAW: add metronome clicks for the frames about to be output
+   void AddMetronome(float *outputFloats, unsigned long frames,
+      unsigned numChannels);
    void DoPlaythrough(
       constSamplePtr inputBuffer,
       float *outputBuffer,
@@ -269,6 +272,16 @@ public:
    // Old volume is used in playback in linearly interpolating
    // the volume.
    float mOldPlaybackVolume;
+
+   // Audacity-DAW metronome; set up by StartStream before the stream runs
+   std::optional<MetronomeTiming> mMetronome;
+   std::vector<float> mMetronomeAccent;
+   std::vector<float> mMetronomeNormal;
+   //! Click currently sounding, or null
+   const std::vector<float> *mMetronomeClick{ nullptr };
+   size_t mMetronomeClickPos{ 0 };
+   //! Frames consumed from the time queue since it was last primed
+   unsigned long long mMetronomeFrames{ 0 };
    // Temporary buffers, each as large as the playback buffers
    std::vector<SampleBuffer> mScratchBuffers;
    std::vector<float *> mScratchPointers; //!< pointing into mScratchBuffers

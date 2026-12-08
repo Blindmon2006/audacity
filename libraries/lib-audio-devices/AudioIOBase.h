@@ -42,6 +42,13 @@ using PRCrossfadeData = std::vector< std::vector < float > >;
 class PlaybackPolicy;
 
 // To avoid growing the argument list of StartStream, add fields here
+//! Audacity-DAW: where the metronome clicks fall, in track time
+struct MetronomeTiming
+{
+   double beatDuration{ 0.5 }; //!< seconds between beats
+   int beatsPerBar{ 4 };       //!< the first beat of each bar is accented
+};
+
 struct AudioIOStartStreamOptions
 {
    explicit
@@ -76,6 +83,10 @@ struct AudioIOStartStreamOptions
 
    bool loopEnabled{ false };
    bool variableSpeed{ false };
+
+   //! If present, the metronome may sound during this stream
+   //! (it still must be switched on)
+   std::optional<MetronomeTiming> metronome;
 };
 
 struct AudioIODiagnostics{

@@ -61,6 +61,7 @@ time warp info and AudioIOListener and whether the playback is looped.
 #include "AudioIO.h"
 
 #include "AudioIOExt.h"
+#include "Metronome.h"
 #include "AudioIOListener.h"
 
 #include "float_cast.h"
@@ -68,6 +69,7 @@ time warp info and AudioIOListener and whether the playback is looped.
 
 #include <cfloat>
 #include <math.h>
+#include <cmath>
 #include <stdlib.h>
 #include <algorithm>
 #include <numeric>
@@ -909,6 +911,12 @@ int AudioIO::StartStream(const TransportSequences &sequences,
    mCaptureSequences = sequences.captureSequences;
    mPlaybackSequences = sequences.playbackSequences;
 
+   // Audacity-DAW metronome
+   Metronome::UpdateFromSettings();
+   mMetronome = options.metronome;
+   mMetronomeClick = nullptr;
+   mMetronomeClickPos = 0;
+
    bool commit = false;
    auto cleanupSequences = finally([&]{
       if (!commit) {
@@ -948,6 +956,10 @@ int AudioIO::StartStream(const TransportSequences &sequences,
    if (mSoftwarePlaythrough)
       playbackChannels = 2;
 
+   // The metronome needs the output device, even with nothing else to play
+   if (mMetronome && Metronome::IsEnabled())
+      playbackChannels = 2;
+
    if (mCaptureSequences.size() > 0) {
       numCaptureChannels = accumulate(
          mCaptureSequences.begin(), mCaptureSequences.end(), size_t{},
@@ -977,6 +989,12 @@ int AudioIO::StartStream(const TransportSequences &sequences,
    mCaptureRate = captureRate;
    successAudio =
       StartPortAudioStream(options, playbackChannels, numCaptureChannels);
+
+   // The final rate is known now, and the stream is not yet running
+   if (mMetronome) {
+      mMetronomeAccent = Metronome::AccentClick(mRate);
+      mMetronomeNormal = Metronome::NormalClick(mRate);
+   }
 
    // Call this only after reassignment of mRate that might happen in the
    // previous call.
@@ -1032,6 +1050,7 @@ int AudioIO::StartStream(const TransportSequences &sequences,
 
    // Now that we are done with AllocateBuffers() and SetSequenceTime():
    mPlaybackSchedule.mTimeQueue.Prime(mPlaybackSchedule.GetSequenceTime());
+   mMetronomeFrames = 0;
    // else recording only without overdub
 
    // We signal the audio thread to call SequenceBufferExchange, to prime the RingBuffers
@@ -2722,6 +2741,7 @@ bool AudioIoCallback::FillOutputBuffers(
    // PRL:  Also consume frbom the single playback ring buffer
    if (numPlaybackSequences == 0) {
       mMaxFramesOutput = mPlaybackBuffers[0]->Discard(toGet);
+      AddMetronome(outputFloats, mMaxFramesOutput, numPlaybackChannels);
       CallbackCheckCompletion(mCallbackReturn, 0);
       mLastPlaybackTimeMillis = ::wxGetUTCTimeMillis();
       return false;
@@ -2826,11 +2846,74 @@ bool AudioIoCallback::FillOutputBuffers(
 
    mLastPlaybackTimeMillis = ::wxGetUTCTimeMillis();
 
+   AddMetronome(outputFloats, mMaxFramesOutput, numPlaybackChannels);
+
    ClampBuffer( outputFloats, framesPerBuffer*numPlaybackChannels );
    if (outputMeterFloats != outputFloats)
       ClampBuffer( outputMeterFloats, framesPerBuffer*numPlaybackChannels );
 
    return false;
+}
+
+void AudioIoCallback::AddMetronome(
+   float *outputFloats, unsigned long frames, unsigned numChannels)
+{
+   if (!mMetronome || !outputFloats || frames == 0 || numChannels == 0)
+      return;
+   if (IsPaused() || mForceFadeOut.load(std::memory_order_relaxed)) {
+      mMetronomeClick = nullptr;
+      return;
+   }
+   const double beat = mMetronome->beatDuration;
+   const long long beatsPerBar = std::max(1, mMetronome->beatsPerBar);
+   if (!(beat > 0) || !(mRate > 0))
+      return;
+
+   const bool enabled = Metronome::IsEnabled();
+   const float gain = Metronome::Gain();
+
+   // Track time of the first frame of this buffer; frames follow at mRate.
+   // The time queue reports the time of the start of the current grain of
+   // TimeQueueGrainSize frames; grains start at multiples of that size
+   // counted from the last Prime(), so add the frames since the grain began.
+   // A beat belongs to the buffer whose frame it rounds to, so that a beat
+   // on a buffer boundary sounds exactly once.
+   const double tStart = mPlaybackSchedule.GetSequenceTime() +
+      (mMetronomeFrames % TimeQueueGrainSize) / mRate;
+   const auto offsetOf = [&](long long beatIndex) {
+      return static_cast<long long>(
+         std::floor((beatIndex * beat - tStart) * mRate + 0.5));
+   };
+   long long k = static_cast<long long>(
+      std::ceil((tStart - 0.5 / mRate) / beat));
+   long long next = offsetOf(k);
+
+   for (unsigned long i = 0; i < frames; ++i) {
+      const auto frame = static_cast<long long>(i);
+      if (frame >= next) {
+         if (enabled) {
+            auto position = k % beatsPerBar;
+            if (position < 0)
+               position += beatsPerBar;
+            mMetronomeClick =
+               position == 0 ? &mMetronomeAccent : &mMetronomeNormal;
+            mMetronomeClickPos = 0;
+         }
+         ++k;
+         next = std::max(offsetOf(k), frame + 1);
+      }
+      if (mMetronomeClick) {
+         if (mMetronomeClickPos < mMetronomeClick->size()) {
+            const float value =
+               gain * (*mMetronomeClick)[mMetronomeClickPos++];
+            float *const out = outputFloats + i * numChannels;
+            for (unsigned c = 0; c < numChannels; ++c)
+               out[c] = std::clamp(out[c] + value, -1.0f, 1.0f);
+         }
+         else
+            mMetronomeClick = nullptr;
+      }
+   }
 }
 
 void AudioIoCallback::UpdateTimePosition(unsigned long framesPerBuffer)
@@ -2842,6 +2925,7 @@ void AudioIoCallback::UpdateTimePosition(unsigned long framesPerBuffer)
    // Update the position seen by drawing code
    mPlaybackSchedule.SetSequenceTime(
       mPlaybackSchedule.mTimeQueue.Consumer( mMaxFramesOutput, mRate ) );
+   mMetronomeFrames += mMaxFramesOutput;
 }
 
 // return true, IFF we have fully handled the callback.
@@ -3291,6 +3375,7 @@ int AudioIoCallback::CallbackDoSeek()
    }
 
    mPlaybackSchedule.mTimeQueue.Prime(time);
+   mMetronomeFrames = 0;
 
    // Reload the ring buffers
    ProcessOnceAndWait();

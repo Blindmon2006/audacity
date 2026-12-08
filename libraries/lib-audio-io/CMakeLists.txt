@@ -14,6 +14,10 @@ set( SOURCES
    AudioIOExt.h
    AudioIOListener.cpp
    AudioIOListener.h
+   Metronome.cpp
+   Metronome.h
+   MetronomeSounds.cpp
+   MetronomeSounds.h
    PlaybackSchedule.cpp
    PlaybackSchedule.h
    ProjectAudioIO.cpp

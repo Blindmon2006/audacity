@@ -26,11 +26,13 @@ Paul Licameli split from ProjectManager.cpp
 #include "Mix.h"
 #include "PendingTracks.h"
 #include "Project.h"
+#include "Metronome.h"
 #include "ProjectAudioIO.h"
 #include "ProjectFileIO.h"
 #include "ProjectHistory.h"
 #include "ProjectRate.h"
 #include "ProjectStatus.h"
+#include "ProjectTimeSignature.h"
 #include "ProjectWindows.h"
 #include "RealtimeEffectList.h"
 #include "ScrubState.h"
@@ -291,6 +293,18 @@ bool CutPreviewPlaybackPolicy::RepositionPlayback( PlaybackSchedule &,
 }
 }
 
+namespace {
+//! Audacity-DAW: metronome timing from the project's tempo and time signature
+MetronomeTiming GetMetronomeTiming(const AudacityProject &project)
+{
+   const auto &timeSignature = ProjectTimeSignature::Get(project);
+   MetronomeTiming timing;
+   timing.beatDuration = timeSignature.GetBeatDuration();
+   timing.beatsPerBar = timeSignature.GetUpperTimeSignature();
+   return timing;
+}
+}
+
 int ProjectAudioManager::PlayPlayRegion(const SelectedRegion &selectedRegion,
                                    const AudioIOStartStreamOptions &options,
                                    PlayMode mode,
@@ -345,8 +359,34 @@ int ProjectAudioManager::PlayPlayRegion(const SelectedRegion &selectedRegion,
 
    double latestEnd = tracks.GetEndTime();
 
-   if (!hasaudio)
-      return -1;  // No need to continue without audio tracks
+   // Audacity-DAW: the metronome sounds for ordinary playback (Space,
+   // Shift+Space), not for scrubbing, previews or play-at-speed
+   const bool metronomeAllowed = !backwards && !options.variableSpeed &&
+      (mode == PlayMode::loopedPlay ||
+       (mode == PlayMode::normalPlay && !options.policyFactory));
+
+   if (!hasaudio) {
+      if (!(metronomeAllowed && Metronome::IsEnabled()))
+         return -1;  // No need to continue without audio tracks
+
+      // Nothing to play but the metronome: play from the cursor until stopped
+      double start = pStartTime ? *pStartTime : t0;
+      if (start < 0)
+         start = 0;
+      AudioIOStartStreamOptions myOptions = options;
+      // The default policy would stop at the end of the (empty) project
+      myOptions.policyFactory = nullptr;
+      myOptions.pStartTime.reset();
+      myOptions.loopEnabled = false;
+      myOptions.metronome = GetMetronomeTiming(*p);
+      const double end = start + 24 * 60 * 60;
+      const auto metronomeToken =
+         gAudioIO->StartStream({}, start, end, end, myOptions);
+      if (metronomeToken == 0)
+         return -1;
+      ProjectAudioIO::Get(*p).SetAudioIOToken(metronomeToken);
+      return metronomeToken;
+   }
 
 #if defined(EXPERIMENTAL_SEEK_BEHIND_CURSOR)
    double initSeek = 0.0;
@@ -436,9 +476,12 @@ int ProjectAudioManager::PlayPlayRegion(const SelectedRegion &selectedRegion,
             if (pStartTime && *pStartTime >= t1)
                t1 = latestEnd;
          }
+         AudioIOStartStreamOptions myOptions = options;
+         if (metronomeAllowed)
+            myOptions.metronome = GetMetronomeTiming(*p);
          token = gAudioIO->StartStream(
             MakeTransportTracks(tracks, false, nonWaveToo),
-            t0, t1, mixerLimit, options);
+            t0, t1, mixerLimit, myOptions);
       }
       if (token != 0) {
          success = true;
@@ -986,8 +1029,11 @@ bool ProjectAudioManager::DoRecord(AudacityProject &project,
          gAudioIO->AILAInitialize();
       #endif
 
+      AudioIOStartStreamOptions myOptions = options;
+      if (Metronome::WhileRecordingSetting.Read())
+         myOptions.metronome = GetMetronomeTiming(project);
       int token =
-         gAudioIO->StartStream(transportSequences, t0, t1, t1, options);
+         gAudioIO->StartStream(transportSequences, t0, t1, t1, myOptions);
 
       success = (token != 0);
 

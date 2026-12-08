@@ -21881,3 +21881,51 @@ msgstr "Keiner (keine MIDI-Aufnahme)"
 #, c-format
 msgid "%s (not connected)"
 msgstr "%s (nicht angeschlossen)"
+
+#: src/menus/TransportMenus.cpp
+msgid "Metronome on"
+msgstr "Metronom an"
+
+#: src/menus/TransportMenus.cpp
+msgid "Metronome off"
+msgstr "Metronom aus"
+
+#: src/menus/TransportMenus.cpp
+msgid "&Metronome"
+msgstr "&Metronom"
+
+#: src/menus/TransportMenus.cpp
+msgid "&Metronome On/Off"
+msgstr "&Metronom an/aus"
+
+#: src/menus/TransportMenus.cpp
+msgid "Metronome, Tempo and Time &Signature..."
+msgstr "Metronom, Tempo und &Taktart..."
+
+#: src/prefs/DevicePrefs.cpp
+msgid "Metronome"
+msgstr "Metronom"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "&Metronome on (key M)"
+msgstr "&Metronom an (Taste M)"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "Metronome while &recording"
+msgstr "Metronom auch bei der &Aufnahme"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "Metronome v&olume (percent):"
+msgstr "Metronom-Lautstär&ke (Prozent):"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "&Tempo of this project (beats per minute):"
+msgstr "Temp&o dieses Projekts (Schläge pro Minute):"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "Time signature, beats per b&ar:"
+msgstr "Taktart, &Schläge pro Takt:"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "Time signature, beat &unit:"
+msgstr "Taktart, Noten&wert eines Schlags:"
