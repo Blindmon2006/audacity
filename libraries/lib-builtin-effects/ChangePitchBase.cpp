@@ -111,9 +111,14 @@ OptionalMessage ChangePitchBase::DoLoadFactoryDefaults(EffectSettings& settings)
 
 bool ChangePitchBase::Process(EffectInstance&, EffectSettings& settings)
 {
-   // Audacity-DAW: new high quality engines
+   // Audacity-DAW: new high quality engines, and the voice methods,
+   // which are also offered without high quality stretching
    if (mUseSBSMS &&
        mEngine != static_cast<int>(PitchShiftEngines::Engine::SBSMS))
+      return ProcessHighQuality();
+   if (!mUseSBSMS &&
+       (mFormantMode != static_cast<int>(PitchShiftEngines::Formants::Off) ||
+        mFormantSemitones != 0.0))
       return ProcessHighQuality();
 #if !USE_SBSMS
    if (mUseSBSMS)
@@ -162,10 +167,10 @@ bool ChangePitchBase::Process(EffectInstance&, EffectSettings& settings)
 
 bool ChangePitchBase::CheckWhetherSkipEffect(const EffectSettings&) const
 {
-   // A formant shift alone (high quality engines) still does something
-   const bool formantOnly = mUseSBSMS &&
-      mEngine != static_cast<int>(PitchShiftEngines::Engine::SBSMS) &&
-      mFormantSemitones != 0.0;
+   // A formant shift alone still does something (not with SBSMS)
+   const bool formantOnly = mFormantSemitones != 0.0 &&
+      !(mUseSBSMS &&
+        mEngine == static_cast<int>(PitchShiftEngines::Engine::SBSMS));
    return (m_dPercentChange == 0.0) && !formantOnly;
 }
 
@@ -177,8 +182,20 @@ bool ChangePitchBase::ProcessHighQuality()
    engineSettings.formants = static_cast<Formants>(
       std::clamp(mFormantMode, 0, NumFormantModes - 1));
    engineSettings.formantSemitones = mFormantSemitones;
-   const auto engine = mEngine == static_cast<int>(Engine::Signalsmith)
-      ? Engine::Signalsmith : Engine::RubberBand;
+   // (the class has an effect parameter named Engine, so qualify fully)
+   using EngineType = PitchShiftEngines::Engine;
+   auto engine =
+      static_cast<EngineType>(std::clamp(mEngine, 0, NumEngines - 1));
+   if (engine == EngineType::SBSMS)
+      engine = EngineType::RubberBand;
+   if (!mUseSBSMS) {
+      // Without high quality stretching only the voice methods are offered;
+      // "Off" with a formant shift uses the speech method too
+      if (engineSettings.formants == Formants::Professional)
+         engineSettings.formants = Formants::Speech;
+      if (engineSettings.formants == Formants::Off)
+         engineSettings.speechMethod = true;
+   }
 
    // Stretched clips are rendered first, as for the other pitch effects
    EffectOutputTracks outputs { *mTracks, GetType(), { { mT0, mT1 } } };

@@ -22,6 +22,7 @@ the pitch without changing the tempo.
 #include "EffectEditor.h"
 #include "LoadEffects.h"
 #include "PitchName.h"
+#include "PitchShiftEngines.h"
 
 #include <wx/valgen.h>
 #include <wx/panel.h>
@@ -44,7 +45,9 @@ enum {
    ID_SemitonesChange,
    ID_FromFrequency,
    ID_ToFrequency,
-   ID_HighQuality
+   ID_HighQuality,
+   ID_Engine,
+   ID_FormantMode
 };
 
 // We warp the slider to go up to 400%, but user can enter up to 3000%
@@ -69,6 +72,8 @@ BEGIN_EVENT_TABLE(EffectChangePitch, wxEvtHandler)
    EVT_TEXT(ID_PercentChange, EffectChangePitch::OnText_PercentChange)
    EVT_SLIDER(ID_PercentChange, EffectChangePitch::OnSlider_PercentChange)
    EVT_CHECKBOX(ID_HighQuality, EffectChangePitch::OnCheckBox_HighQuality)
+   EVT_CHOICE(ID_Engine, EffectChangePitch::OnCheckBox_HighQuality)
+   EVT_CHOICE(ID_FormantMode, EffectChangePitch::OnChoice_FormantMode)
 END_EVENT_TABLE()
 
 std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
@@ -196,30 +201,41 @@ std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
       }
       S.EndMultiColumn();
 
-      // Audacity-DAW: engine and formants, visible only with high quality
+      // Audacity-DAW: engine choice, visible only with high quality
       mHighQualityPanel = S.StartPanel();
       {
          S.StartMultiColumn(2);
          {
+            using PitchShiftEngines::Engine;
             TranslatableStrings engines{
                /* i18n-hint: name of a pitch shifting method */
                XO("Rubber Band R3 (recommended)"),
                /* i18n-hint: name of a pitch shifting method */
+               XO("Rubber Band R2 (faster)"),
+               /* i18n-hint: name of a pitch shifting method */
                XO("Signalsmith Stretch"),
             };
+            mEngineValues = { int(Engine::RubberBand),
+               int(Engine::RubberBandR2), int(Engine::Signalsmith) };
 #if USE_SBSMS
             /* i18n-hint: the pitch shifting method Audacity used before */
             engines.push_back(XO("SBSMS (previous method)"));
+            mEngineValues.push_back(int(Engine::SBSMS));
 #endif
-            S.Validator<wxGenericValidator>(&mEngine)
-               .AddChoice(XXO("&Engine:"), engines);
+            mEngineChoice = S.Id(ID_Engine).AddChoice(XXO("&Engine:"), engines);
+         }
+         S.EndMultiColumn();
+      }
+      S.EndPanel();
 
-            S.Validator<wxGenericValidator>(&mFormantMode)
-               .AddChoice(XXO("&Formant correction:"), {
-                  XO("Off"),
-                  XO("Simple (speaking voice)"),
-                  XO("Professional (music and singing)"),
-               });
+      // Formant options: also without high quality (voice methods only),
+      // hidden for SBSMS, which cannot do them
+      mFormantPanel = S.StartPanel();
+      {
+         S.StartMultiColumn(2);
+         {
+            mFormantChoice = S.Id(ID_FormantMode)
+               .AddChoice(XXO("&Formant correction:"), {});
 
             S.Validator<FloatingPointValidator<double>>(
                   2, &mFormantSemitones,
@@ -259,6 +275,15 @@ bool EffectChangePitch::TransferDataToWindow(const EffectSettings &)
    Update_Text_ToFrequency();
    Update_Text_PercentChange();
    Update_Slider_PercentChange();
+
+   // Audacity-DAW: engine and formant choices
+   if (mEngineChoice) {
+      const auto it =
+         std::find(mEngineValues.begin(), mEngineValues.end(), mEngine);
+      mEngineChoice->SetSelection(
+         it == mEngineValues.end() ? 0 : int(it - mEngineValues.begin()));
+   }
+   FillFormantChoice(mUseSBSMSCheckBox && mUseSBSMSCheckBox->GetValue());
    UpdateHighQualityOptions();
 
    m_bLoopDetect = false;
@@ -271,14 +296,78 @@ void EffectChangePitch::OnCheckBox_HighQuality(wxCommandEvent &)
    UpdateHighQualityOptions();
 }
 
+void EffectChangePitch::OnChoice_FormantMode(wxCommandEvent &)
+{
+   mFormantMode = SelectedFormantMode();
+}
+
+int EffectChangePitch::SelectedEngine() const
+{
+   if (!mEngineChoice)
+      return mEngine;
+   const int index = mEngineChoice->GetSelection();
+   return (index >= 0 && index < int(mEngineValues.size()))
+      ? mEngineValues[index] : mEngine;
+}
+
+int EffectChangePitch::SelectedFormantMode() const
+{
+   if (!mFormantChoice)
+      return mFormantMode;
+   const int index = mFormantChoice->GetSelection();
+   return (index >= 0 && index < int(mFormantValues.size()))
+      ? mFormantValues[index] : mFormantMode;
+}
+
+void EffectChangePitch::FillFormantChoice(bool highQuality)
+{
+   if (!mFormantChoice)
+      return;
+   using PitchShiftEngines::Formants;
+   // Keep what was chosen, if it is still offered
+   const int current = mFormantChoice->GetCount() > 0
+      ? SelectedFormantMode() : mFormantMode;
+   mFormantChoice->Clear();
+   mFormantValues.clear();
+   const auto add = [&](const TranslatableString &name, Formants mode) {
+      mFormantChoice->Append(name.Translation());
+      mFormantValues.push_back(int(mode));
+   };
+   add(XO("Off"), Formants::Off);
+   /* i18n-hint: formant correction method for one voice, without artifacts
+      of spectral processing */
+   add(XO("Speaking voice (PSOLA)"), Formants::Speech);
+   /* i18n-hint: Audacity's own spectral formant correction for voices */
+   add(XO("Speaking voice (spectral)"), Formants::Simple);
+   if (highQuality)
+      add(XO("Professional (music and singing)"), Formants::Professional);
+   const auto it =
+      std::find(mFormantValues.begin(), mFormantValues.end(), current);
+   mFormantChoice->SetSelection(
+      it == mFormantValues.end() ? 0 : int(it - mFormantValues.begin()));
+   mFormantChoiceHighQuality = highQuality;
+}
+
 void EffectChangePitch::UpdateHighQualityOptions()
 {
-   if (!mHighQualityPanel || !mUseSBSMSCheckBox)
+   if (!mHighQualityPanel || !mFormantPanel || !mUseSBSMSCheckBox)
       return;
-   const bool show = mUseSBSMSCheckBox->GetValue();
-   if (mHighQualityPanel->IsShown() == show)
+   const bool highQuality = mUseSBSMSCheckBox->GetValue();
+   const bool sbsms = highQuality &&
+      SelectedEngine() == int(PitchShiftEngines::Engine::SBSMS);
+   if (highQuality != mFormantChoiceHighQuality)
+      FillFormantChoice(highQuality);
+   bool changed = false;
+   if (mHighQualityPanel->IsShown() != highQuality) {
+      mHighQualityPanel->Show(highQuality);
+      changed = true;
+   }
+   if (mFormantPanel->IsShown() == sbsms) {
+      mFormantPanel->Show(!sbsms);
+      changed = true;
+   }
+   if (!changed)
       return;
-   mHighQualityPanel->Show(show);
    if (mUIParent) {
       mUIParent->Layout();
       if (auto top = wxGetTopLevelParent(mUIParent))
@@ -298,6 +387,10 @@ bool EffectChangePitch::TransferDataFromWindow(EffectSettings &)
    m_nFromOctave = m_pSpin_FromOctave->GetValue();
 
    m_nToPitch = m_pChoice_ToPitch->GetSelection();
+
+   // Audacity-DAW
+   mEngine = SelectedEngine();
+   mFormantMode = SelectedFormantMode();
 
    // No need to update Slider_PercentChange here because TextCtrl_PercentChange
    // always tracks it & is more precise (decimal points).

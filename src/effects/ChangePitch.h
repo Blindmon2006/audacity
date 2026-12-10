@@ -54,7 +54,11 @@ private:
    void OnText_PercentChange(wxCommandEvent & evt);
    // Audacity-DAW
    void OnCheckBox_HighQuality(wxCommandEvent & evt);
+   void OnChoice_FormantMode(wxCommandEvent & evt);
    void UpdateHighQualityOptions();
+   void FillFormantChoice(bool highQuality);
+   int SelectedEngine() const;
+   int SelectedFormantMode() const;
    void OnSlider_PercentChange(wxCommandEvent & evt);
 
    // helper fns for controls
@@ -86,8 +90,17 @@ private:
    wxSlider* m_pSlider_PercentChange = nullptr;
 
    wxCheckBox* mUseSBSMSCheckBox = nullptr;
-   //! Audacity-DAW: engine and formant options, shown only for high quality
+   //! Audacity-DAW: engine choice, shown only for high quality
    wxPanel* mHighQualityPanel = nullptr;
+   wxChoice* mEngineChoice = nullptr;
+   //! Engine value for each entry of mEngineChoice
+   std::vector<int> mEngineValues;
+   //! Formant options; hidden for SBSMS
+   wxPanel* mFormantPanel = nullptr;
+   wxChoice* mFormantChoice = nullptr;
+   //! Formant mode for each entry of mFormantChoice
+   std::vector<int> mFormantValues;
+   bool mFormantChoiceHighQuality = true;
 };
 
 #   endif // __AUDACITY_EFFECT_CHANGEPITCH__

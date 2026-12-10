@@ -21961,3 +21961,15 @@ msgstr "Professionell (Musik und Gesang)"
 #: src/effects/ChangePitch.cpp
 msgid "Formant shif&t (semitones):"
 msgstr "Formanten verschie&ben (Halbtöne):"
+
+#: src/effects/ChangePitch.cpp
+msgid "Rubber Band R2 (faster)"
+msgstr "Rubber Band R2 (schneller)"
+
+#: src/effects/ChangePitch.cpp
+msgid "Speaking voice (PSOLA)"
+msgstr "Sprechstimme (PSOLA)"
+
+#: src/effects/ChangePitch.cpp
+msgid "Speaking voice (spectral)"
+msgstr "Sprechstimme (spektral)"

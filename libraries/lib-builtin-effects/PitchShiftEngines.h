@@ -13,6 +13,8 @@
   - Signalsmith Stretch
   Formant handling:
   - Off: formants move with the pitch (classic pitch shift)
+  - Speech: pitch-synchronous overlap-add (SpeechPitchShifter, PSOLA), for a
+    single voice, without phase vocoder artifacts
   - Simple: Audacity's own cepstral formant preservation (StaffPad engine),
     tuned for speaking voices
   - Professional: the chosen engine's own formant preservation, meant for
@@ -30,26 +32,31 @@
 
 namespace PitchShiftEngines {
 
+// The numbers are stored in presets and macros: only append new values
 enum class Engine : int {
-   RubberBand = 0,
+   RubberBand = 0,      //!< Rubber Band R3 ("finer")
    Signalsmith = 1,
    //! Not handled here (Audacity's own SBSMS effect is used instead)
    SBSMS = 2,
+   RubberBandR2 = 3,    //!< Rubber Band R2 ("faster")
 };
-constexpr int NumEngines = 3;
+constexpr int NumEngines = 4;
 
 enum class Formants : int {
    Off = 0,
-   Simple = 1,
-   Professional = 2,
+   Simple = 1,          //!< Audacity's spectral (cepstral) voice method
+   Professional = 2,    //!< the engine's own formant preservation
+   Speech = 3,          //!< pitch-synchronous (PSOLA), one voice only
 };
-constexpr int NumFormantModes = 3;
+constexpr int NumFormantModes = 4;
 
 struct Settings {
    double pitchRatio{ 1.0 };
    Formants formants{ Formants::Off };
    //! Additional shift of the formants, in semitones
    double formantSemitones{ 0.0 };
+   //! Use the speech method (PSOLA) even if formants are Off
+   bool speechMethod{ false };
 };
 
 //! Receives progress 0..1; return true to cancel

@@ -9,6 +9,7 @@
 
 **********************************************************************/
 #include "PitchShiftEngines.h"
+#include "SpeechPitchShifter.h"
 
 #include "StaffPadTimeAndPitch.h"
 #include "TimeAndPitchInterface.h"
@@ -46,7 +47,7 @@ double FormantFactor(const Settings &settings)
 }
 
 bool ProcessRubberBand(double sampleRate, Channels &channels,
-   const Settings &settings, const ProgressCallback &progress)
+   const Settings &settings, const ProgressCallback &progress, bool finer)
 {
    using RubberBand::RubberBandStretcher;
    const size_t nChannels = channels.size();
@@ -54,7 +55,8 @@ bool ProcessRubberBand(double sampleRate, Channels &channels,
 
    RubberBandStretcher::Options options =
       RubberBandStretcher::OptionProcessOffline |
-      RubberBandStretcher::OptionEngineFiner;
+      (finer ? RubberBandStretcher::OptionEngineFiner
+             : RubberBandStretcher::OptionEngineFaster);
    if (nChannels == 2)
       // Keep the stereo image and mono compatibility of mixes
       options |= RubberBandStretcher::OptionChannelsTogether;
@@ -228,6 +230,14 @@ bool Process(Engine engine, double sampleRate, Channels &channels,
       if (channel.size() != channels[0].size())
          return false;
 
+   if (settings.formants == Formants::Speech || settings.speechMethod) {
+      SpeechPitchShifter::Settings speech;
+      speech.pitchRatio = settings.pitchRatio;
+      speech.formantRatio = FormantFactor(settings);
+      return SpeechPitchShifter::Process(
+         sampleRate, channels, speech, progress);
+   }
+
    // Simple formant preservation is Audacity's voice-tuned method; it has no
    // separate formant shift, so a shift falls back to the engine's own method
    if (settings.formants == Formants::Simple &&
@@ -235,12 +245,15 @@ bool Process(Engine engine, double sampleRate, Channels &channels,
       return ProcessSimpleFormants(sampleRate, channels, settings, progress);
 
    switch (engine) {
-   case Engine::RubberBand:
-      return ProcessRubberBand(sampleRate, channels, settings, progress);
+   case Engine::RubberBandR2:
+      // R2 cannot shift formants separately; R3 can
+      return ProcessRubberBand(sampleRate, channels, settings, progress,
+         settings.formantSemitones != 0.0);
    case Engine::Signalsmith:
       return ProcessSignalsmith(sampleRate, channels, settings, progress);
+   case Engine::RubberBand:
    default:
-      return false;
+      return ProcessRubberBand(sampleRate, channels, settings, progress, true);
    }
 }
 
