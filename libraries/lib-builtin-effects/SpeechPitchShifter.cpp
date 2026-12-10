@@ -53,7 +53,8 @@ PitchTrack AnalysePitch(const std::vector<float> &mono, double sampleRate,
 
    const int minLag = std::max(2, int(rate / settings.maxF0));
    const int maxLag = int(rate / settings.minF0) + 1;
-   const int window = maxLag; // integration window
+   // integration window: two longest periods
+   const int window = 2 * maxLag;
    const int hop = std::max(1, int(rate * track.hopSeconds));
    const size_t nFrames = x.size() / hop + 1;
    track.f0.assign(nFrames, 0.0);
@@ -95,8 +96,11 @@ PitchTrack AnalysePitch(const std::vector<float> &mono, double sampleRate,
       // First dip below the threshold, then its local minimum; failing
       // that, the global minimum if it is still clearly periodic (real
       // voices with breath, room or noise rarely dip very low)
-      constexpr double threshold = 0.2;
-      constexpr double fallbackThreshold = 0.35;
+      // Generous on purpose: where a frame is wrongly taken as voiced, the
+      // periodic/aperiodic split still leaves its noise unchanged, but a
+      // voiced frame taken as unvoiced keeps its old pitch.
+      constexpr double threshold = 0.35;
+      constexpr double fallbackThreshold = 0.8;
       int best = -1;
       for (int tau = minLag; tau < maxLag; ++tau) {
          if (d[tau] < threshold) {
@@ -229,6 +233,147 @@ std::vector<Mark> PlaceMarks(const std::vector<float> &mono, double sampleRate,
    return marks;
 }
 
+
+//! Align each voiced mark with its predecessor by waveform similarity, so
+//! that consecutive grains are cut at the same point of the cycle
+void RefineMarks(const std::vector<float> &x, std::vector<Mark> &marks)
+{
+   const long n = long(x.size());
+   for (size_t k = 1; k < marks.size(); ++k) {
+      auto &mark = marks[k];
+      const auto &previous = marks[k - 1];
+      if (!mark.voiced || !previous.voiced)
+         continue;
+      const long half = std::max(4L, long(mark.period / 2));
+      const long radius = std::max(1L, long(mark.period / 8));
+      if (previous.position - half < 0 ||
+          mark.position + radius + half >= n || mark.position - radius - half < 0)
+         continue;
+      double bestScore = -2;
+      long bestShift = 0;
+      for (long shift = -radius; shift <= radius; ++shift) {
+         double dot = 0, ea = 0, eb = 0;
+         for (long j = -half; j <= half; ++j) {
+            const double a = x[previous.position + j];
+            const double b = x[mark.position + shift + j];
+            dot += a * b; ea += a * a; eb += b * b;
+         }
+         const double score = dot / std::sqrt(ea * eb + 1e-20);
+         if (score > bestScore) { bestScore = score; bestShift = shift; }
+      }
+      const long refined = mark.position + bestShift;
+      if (refined > previous.position + long(0.5 * mark.period))
+         mark.position = refined;
+   }
+}
+
+//! Left and right extent of the grain of a voiced mark: up to its neighbours
+void GrainExtent(const std::vector<Mark> &marks, size_t k,
+   double &left, double &right)
+{
+   const auto &mark = marks[k];
+   left = right = mark.period;
+   if (k > 0 && marks[k - 1].voiced)
+      left = std::clamp(double(mark.position - marks[k - 1].position),
+         0.25 * mark.period, 2.0 * mark.period);
+   if (k + 1 < marks.size() && marks[k + 1].voiced)
+      right = std::clamp(double(marks[k + 1].position - mark.position),
+         0.25 * mark.period, 2.0 * mark.period);
+}
+
+double HannHalf(double offset, double half)
+{
+   return 0.5 + 0.5 * std::cos(Pi * offset / half);
+}
+
+//! The periodic (voiced) part: each cycle replaced by a weighted average of
+//! itself and its neighbouring cycles, aligned at the pitch marks. What does
+//! not repeat from cycle to cycle (breath, hiss, noise) is left out of it.
+std::vector<float> PeriodicPart(const std::vector<float> &x,
+   const std::vector<Mark> &marks)
+{
+   // Average over the cycle and its direct neighbours (more would smear
+   // the upper harmonics into the "noise")
+   constexpr int reach = 1;
+   static const double weightOf[reach + 1] = { 2, 1 };
+   const long n = long(x.size());
+   std::vector<float> periodic(x.size(), 0.0f);
+   for (size_t k = 0; k < marks.size(); ++k) {
+      if (!marks[k].voiced)
+         continue;
+      double left, right;
+      GrainExtent(marks, k, left, right);
+      // Neighbouring voiced marks of the same voiced run
+      long neighbour[2 * reach + 1];
+      double weight[2 * reach + 1];
+      int count = 0;
+      double total = 0;
+      for (int j = -reach; j <= reach; ++j) {
+         const long index = long(k) + j;
+         if (index < 0 || index >= long(marks.size()))
+            continue;
+         bool sameRun = true;
+         for (long m = std::min<long>(k, index); m <= std::max<long>(k, index); ++m)
+            sameRun = sameRun && marks[m].voiced;
+         if (!sameRun)
+            continue;
+         neighbour[count] = marks[index].position;
+         weight[count] = weightOf[std::abs(j)];
+         total += weight[count];
+         ++count;
+      }
+      const long centre = marks[k].position;
+      // How periodic is this cycle? Correlation with its neighbours.
+      // Noise (also when wrongly taken as voiced) is hardly correlated and
+      // so stays in the aperiodic part, unchanged.
+      double correlation = 0;
+      {
+         const long half = std::max(4L, long(0.5 * marks[k].period));
+         double sumCorrelation = 0;
+         int pairs = 0;
+         for (int c = 0; c < count; ++c) {
+            const long other = neighbour[c];
+            if (other == centre || other - half < 0 || other + half >= n ||
+                centre - half < 0 || centre + half >= n)
+               continue;
+            double dot = 0, ea = 0, eb = 0;
+            for (long j = -half; j <= half; ++j) {
+               const double a = x[centre + j], b = x[other + j];
+               dot += a * b; ea += a * a; eb += b * b;
+            }
+            sumCorrelation += dot / std::sqrt(ea * eb + 1e-20);
+            ++pairs;
+         }
+         if (pairs > 0)
+            correlation = sumCorrelation / pairs;
+      }
+      constexpr double noisyCorrelation = 0.3, periodicCorrelation = 0.8;
+      const double periodicity = std::clamp(
+         (correlation - noisyCorrelation) /
+            (periodicCorrelation - noisyCorrelation), 0.0, 1.0);
+      if (periodicity <= 0)
+         continue;
+      const long first = std::max(0L, long(std::ceil(centre - left)));
+      const long last = std::min(n - 1, long(std::floor(centre + right)));
+      for (long i = first; i <= last; ++i) {
+         const long offset = i - centre;
+         const double w = periodicity *
+            HannHalf(offset, offset < 0 ? left : right);
+         double sum = 0, used = 0;
+         for (int c = 0; c < count; ++c) {
+            const long source = neighbour[c] + offset;
+            if (source < 0 || source >= n)
+               continue;
+            sum += weight[c] * x[source];
+            used += weight[c];
+         }
+         if (used > 0)
+            periodic[i] += float(w * sum / used);
+      }
+   }
+   return periodic;
+}
+
 }
 
 bool Process(double sampleRate, std::vector<std::vector<float>> &channels,
@@ -253,75 +398,107 @@ bool Process(double sampleRate, std::vector<std::vector<float>> &channels,
       AnalysePitch(mono, sampleRate, settings, progress, cancelled);
    if (cancelled)
       return false;
-   const auto marks = PlaceMarks(mono, sampleRate, track);
+   auto marks = PlaceMarks(mono, sampleRate, track);
    if (marks.empty())
       return true;
+   RefineMarks(mono, marks);
+   if (progress && progress(0.4))
+      return false;
 
    const double alpha = settings.pitchRatio;
    const double formant = settings.formantRatio;
    std::vector<std::vector<float>> output(
       nChannels, std::vector<float>(length, 0.0f));
-   std::vector<float> weights(length, 0.0f);
 
-   double outTime = 0;
-   size_t nearest = 0;
-   size_t step = 0;
-   while (outTime < length) {
-      if ((++step & 1023) == 0 && progress &&
-          progress(0.3 + 0.7 * outTime / length))
-         return false;
-      // Analysis mark nearest to this output time (time is not stretched)
-      while (nearest + 1 < marks.size() &&
-             std::abs(marks[nearest + 1].position - outTime) <=
-             std::abs(marks[nearest].position - outTime))
-         ++nearest;
-      const auto &mark = marks[nearest];
-      // Voiced grains reach from the previous to the next pitch mark
-      // (asymmetric Hann window); resampled by the formant ratio.
-      // Unvoiced grains are copied in place.
-      const bool voiced = mark.voiced;
-      double leftIn = mark.period, rightIn = mark.period;
-      if (voiced) {
-         if (nearest > 0 && marks[nearest - 1].voiced)
-            leftIn = std::clamp(double(mark.position - marks[nearest - 1].position),
-               0.5 * mark.period, 1.5 * mark.period);
-         if (nearest + 1 < marks.size() && marks[nearest + 1].voiced)
-            rightIn = std::clamp(double(marks[nearest + 1].position - mark.position),
-               0.5 * mark.period, 1.5 * mark.period);
-      }
-      const double grainScale = voiced ? formant : 1.0;
-      const double leftOut = leftIn / grainScale;
-      const double rightOut = rightIn / grainScale;
-      const double centre = voiced ? outTime : double(mark.position);
-      const long first = long(std::ceil(centre - leftOut));
-      const long last = long(std::floor(centre + rightOut));
-      for (long i = std::max(0L, first); i <= last && i < long(length); ++i) {
-         const double offset = i - centre;              // in output samples
-         const double half = offset < 0 ? leftOut : rightOut;
-         const double w = 0.5 + 0.5 * std::cos(Pi * offset / half);
-         const double source = mark.position + offset * grainScale;
-         const long s0 = long(std::floor(source));
-         const double frac = source - s0;
-         if (s0 < 0 || s0 + 1 >= long(length))
+   for (size_t c = 0; c < nChannels; ++c) {
+      const auto &input = channels[c];
+      // Split: periodic part (to be pitch shifted) and the rest (kept)
+      const auto periodic = PeriodicPart(input, marks);
+      auto &out = output[c];
+
+      // 1. PSOLA on the periodic part
+      std::vector<float> voiced(length, 0.0f);
+      std::vector<float> weights(length, 0.0f);
+      double outTime = 0;
+      size_t nearest = 0;
+      bool inVoicing = false;
+      while (outTime < length) {
+         while (nearest + 1 < marks.size() &&
+                std::abs(marks[nearest + 1].position - outTime) <=
+                std::abs(marks[nearest].position - outTime))
+            ++nearest;
+         const auto &mark = marks[nearest];
+         if (!mark.voiced) {
+            // Nothing periodic here; move on to the next mark
+            outTime = std::max(outTime + 1.0,
+               nearest + 1 < marks.size()
+                  ? double(marks[nearest + 1].position) : double(length));
+            inVoicing = false;
             continue;
-         for (size_t c = 0; c < nChannels; ++c) {
-            const auto &in = channels[c];
-            const double v = in[s0] + (in[s0 + 1] - in[s0]) * frac;
-            output[c][i] += float(w * v);
          }
-         weights[i] += float(w);
+         if (!inVoicing) {
+            // Start each voiced stretch exactly on its first pitch mark
+            outTime = mark.position;
+            inVoicing = true;
+         }
+         double leftIn, rightIn;
+         GrainExtent(marks, nearest, leftIn, rightIn);
+         // Distance to the next pulse as it really is (not clamped)
+         const double spacing =
+            (nearest + 1 < marks.size() && marks[nearest + 1].voiced)
+               ? double(marks[nearest + 1].position - mark.position)
+               : mark.period;
+         const double leftOut = leftIn / formant;
+         const double rightOut = rightIn / formant;
+         const double centre = outTime;
+         const long first = long(std::ceil(centre - leftOut));
+         const long last = long(std::floor(centre + rightOut));
+         for (long i = std::max(0L, first); i <= last && i < long(length); ++i) {
+            const double offset = i - centre;
+            const double w = HannHalf(offset, offset < 0 ? leftOut : rightOut);
+            const double source = mark.position + offset * formant;
+            const long s0 = long(std::floor(source));
+            if (s0 < 0 || s0 + 1 >= long(length))
+               continue;
+            const double frac = source - s0;
+            voiced[i] += float(w * (periodic[s0] + (periodic[s0 + 1] - periodic[s0]) * frac));
+            weights[i] += float(w);
+         }
+         // Follow the actual spacing of the pulses (natural micro-variation),
+         // scaled by the pitch ratio
+         outTime += spacing / alpha;
       }
-      outTime += voiced ? mark.period / alpha : mark.period;
-      if (!voiced)
-         // Keep unvoiced grains on their own grid
-         outTime = std::max(outTime, double(mark.position) + mark.period);
-   }
-
-   // Where grains pile up (higher pitch), divide by the window sum;
-   // where they leave gaps (lower pitch), keep them as they are
-   for (size_t c = 0; c < nChannels; ++c)
       for (size_t i = 0; i < length; ++i)
-         output[c][i] /= std::max(1.0f, weights[i]);
+         out[i] = voiced[i] / std::max(1.0f, weights[i]);
+
+      // 2. The aperiodic rest stays where it is; only its formants move,
+      //    by resampling short grains on a fixed grid
+      if (formant == 1.0) {
+         for (size_t i = 0; i < length; ++i)
+            out[i] += input[i] - periodic[i];
+      }
+      else {
+         const double hop = 0.005 * sampleRate;
+         for (double centre = 0; centre < length + hop; centre += hop) {
+            const long first = long(std::ceil(centre - hop));
+            const long last = long(std::floor(centre + hop));
+            for (long i = std::max(0L, first); i <= last && i < long(length); ++i) {
+               const double offset = i - centre;
+               const double w = HannHalf(offset, hop);
+               const double source = centre + offset * formant;
+               const long s0 = long(std::floor(source));
+               if (s0 < 0 || s0 + 1 >= long(length))
+                  continue;
+               const double frac = source - s0;
+               const double a = input[s0] - periodic[s0];
+               const double b = input[s0 + 1] - periodic[s0 + 1];
+               out[i] += float(w * (a + (b - a) * frac));
+            }
+         }
+      }
+      if (progress && progress(0.4 + 0.6 * (c + 1) / nChannels))
+         return false;
+   }
 
    // Keep the overall loudness, without raising peaks above the input's
    double inPower = 0, outPower = 0, inPeak = 0, outPeak = 0;
