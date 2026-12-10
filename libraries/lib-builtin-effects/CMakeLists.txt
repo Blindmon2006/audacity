@@ -3,6 +3,9 @@ Library of built-in effects. Implement the UI-agnostic APIs of lib-effects.
 ]]
 
 set( SOURCES
+   PitchShiftEngines.cpp
+   PitchShiftEngines.h
+   ${CMAKE_SOURCE_DIR}/lib-src/rubberband/single/RubberBandSingle.cpp
    AmplifyBase.cpp
    AmplifyBase.h
    AutoDuckBase.cpp
@@ -95,9 +98,24 @@ set( LIBRARIES
    lib-wave-track-fft-interface
    lib-label-track-interface
    lib-note-track-interface
+   lib-time-and-pitch
    $<$<BOOL:${USE_SBSMS}>:libsbsms>
    $<$<BOOL:${USE_SOUNDTOUCH}>:soundtouch>
 )
 audacity_library( lib-builtin-effects "${SOURCES}" "${LIBRARIES}"
    "" ""
 )
+
+# Audacity-DAW: high quality pitch engines (Rubber Band, Signalsmith Stretch)
+target_include_directories( lib-builtin-effects PRIVATE
+   ${CMAKE_SOURCE_DIR}/lib-src/rubberband
+   ${CMAKE_SOURCE_DIR}/lib-src/signalsmith-stretch
+   ${CMAKE_SOURCE_DIR}/lib-src/signalsmith-linear/include
+)
+if( MSVC )
+   # Signalsmith Stretch needs more object file sections
+   target_compile_options( lib-builtin-effects PRIVATE /bigobj )
+   set_source_files_properties(
+      ${CMAKE_SOURCE_DIR}/lib-src/rubberband/single/RubberBandSingle.cpp
+      PROPERTIES COMPILE_DEFINITIONS "_USE_MATH_DEFINES;NOMINMAX" )
+endif()

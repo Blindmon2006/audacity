@@ -21929,3 +21929,35 @@ msgstr "Taktart, &Schläge pro Takt:"
 #: src/prefs/DevicePrefs.cpp
 msgid "Time signature, beat &unit:"
 msgstr "Taktart, Noten&wert eines Schlags:"
+
+#: src/effects/ChangePitch.cpp
+msgid "Rubber Band R3 (recommended)"
+msgstr "Rubber Band R3 (empfohlen)"
+
+#: src/effects/ChangePitch.cpp
+msgid "Signalsmith Stretch"
+msgstr "Signalsmith Stretch"
+
+#: src/effects/ChangePitch.cpp
+msgid "SBSMS (previous method)"
+msgstr "SBSMS (bisheriges Verfahren)"
+
+#: src/effects/ChangePitch.cpp
+msgid "&Engine:"
+msgstr "&Methode:"
+
+#: src/effects/ChangePitch.cpp
+msgid "&Formant correction:"
+msgstr "&Formantkorrektur:"
+
+#: src/effects/ChangePitch.cpp
+msgid "Simple (speaking voice)"
+msgstr "Einfach (Sprechstimme)"
+
+#: src/effects/ChangePitch.cpp
+msgid "Professional (music and singing)"
+msgstr "Professionell (Musik und Gesang)"
+
+#: src/effects/ChangePitch.cpp
+msgid "Formant shif&t (semitones):"
+msgstr "Formanten verschie&ben (Halbtöne):"

@@ -69,6 +69,13 @@ protected:
                               // m_dSemitonesChange.
 
    bool mUseSBSMS;
+   // Audacity-DAW: high quality engine and formant handling
+   // (see PitchShiftEngines.h)
+   int mEngine;
+   int mFormantMode;
+   double mFormantSemitones;
+
+   bool ProcessHighQuality();
    // effect parameters
    int m_nFromPitch;  // per PitchIndex()
    int m_nFromOctave; // per PitchOctave()
@@ -94,6 +101,16 @@ protected:
    };
    static constexpr EffectParameter UseSBSMS {
       &ChangePitchBase::mUseSBSMS, L"SBSMS", false, false, true, 1
+   };
+   static constexpr EffectParameter Engine {
+      &ChangePitchBase::mEngine, L"Engine", 0, 0, 2, 1
+   };
+   static constexpr EffectParameter FormantMode {
+      &ChangePitchBase::mFormantMode, L"FormantMode", 0, 0, 2, 1
+   };
+   static constexpr EffectParameter FormantShift {
+      &ChangePitchBase::mFormantSemitones, L"FormantShift",
+      0.0, -24.0, 24.0, 1
    };
 };
 

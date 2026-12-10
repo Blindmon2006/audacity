@@ -1,6 +1,8 @@
 #ifdef USE_SOUNDTOUCH
 
 #include "ChangePitchBase.h"
+#include "EffectOutputTracks.h"
+#include "PitchShiftEngines.h"
 #include "ShuttleAutomation.h"
 #include "Spectrum.h"
 #include "TimeWarper.h"
@@ -36,7 +38,7 @@ const EffectParameterMethods& ChangePitchBase::Parameters() const
       // m_dPercentChange was chosen to be shuttled. Only m_dSemitonesChange is
       // used in Process(). PRL 2022: but that is so only when USE_SBSMS is not
       // defined
-      Percentage, UseSBSMS>
+      Percentage, UseSBSMS, Engine, FormantMode, FormantShift>
       parameters {
          [](ChangePitchBase&, EffectSettings&, ChangePitchBase& e,
             bool updating) {
@@ -109,6 +111,16 @@ OptionalMessage ChangePitchBase::DoLoadFactoryDefaults(EffectSettings& settings)
 
 bool ChangePitchBase::Process(EffectInstance&, EffectSettings& settings)
 {
+   // Audacity-DAW: new high quality engines
+   if (mUseSBSMS &&
+       mEngine != static_cast<int>(PitchShiftEngines::Engine::SBSMS))
+      return ProcessHighQuality();
+#if !USE_SBSMS
+   if (mUseSBSMS)
+      // SBSMS is not available in this build
+      return ProcessHighQuality();
+#endif
+
 #if USE_SBSMS
    if (mUseSBSMS)
    {
@@ -150,7 +162,59 @@ bool ChangePitchBase::Process(EffectInstance&, EffectSettings& settings)
 
 bool ChangePitchBase::CheckWhetherSkipEffect(const EffectSettings&) const
 {
-   return (m_dPercentChange == 0.0);
+   // A formant shift alone (high quality engines) still does something
+   const bool formantOnly = mUseSBSMS &&
+      mEngine != static_cast<int>(PitchShiftEngines::Engine::SBSMS) &&
+      mFormantSemitones != 0.0;
+   return (m_dPercentChange == 0.0) && !formantOnly;
+}
+
+bool ChangePitchBase::ProcessHighQuality()
+{
+   using namespace PitchShiftEngines;
+   Settings engineSettings;
+   engineSettings.pitchRatio = 1.0 + m_dPercentChange / 100.0;
+   engineSettings.formants = static_cast<Formants>(
+      std::clamp(mFormantMode, 0, NumFormantModes - 1));
+   engineSettings.formantSemitones = mFormantSemitones;
+   const auto engine = mEngine == static_cast<int>(Engine::Signalsmith)
+      ? Engine::Signalsmith : Engine::RubberBand;
+
+   // Stretched clips are rendered first, as for the other pitch effects
+   EffectOutputTracks outputs { *mTracks, GetType(), { { mT0, mT1 } } };
+   bool good = true;
+   int count = 0;
+   for (const auto track : outputs.Get().Selected<WaveTrack>()) {
+      const double t0 = std::max(mT0, track->GetStartTime());
+      const double t1 = std::min(mT1, track->GetEndTime());
+      if (t1 > t0) {
+         const auto start = track->TimeToLongSamples(t0);
+         const auto length = (track->TimeToLongSamples(t1) - start).as_size_t();
+         std::vector<std::vector<float>> data;
+         for (const auto pChannel : track->Channels()) {
+            data.emplace_back(length);
+            pChannel->GetFloats(data.back().data(), start, length);
+         }
+         const auto progress = [&](double fraction) {
+            return TrackProgress(count, fraction);
+         };
+         if (!PitchShiftEngines::Process(
+                engine, track->GetRate(), data, engineSettings, progress)) {
+            good = false;
+            break;
+         }
+         size_t iChannel = 0;
+         for (const auto pChannel : track->Channels())
+            if (!pChannel->SetFloats(data[iChannel++].data(), start, length))
+               good = false;
+         if (!good)
+            break;
+      }
+      ++count;
+   }
+   if (good)
+      outputs.Commit();
+   return good;
 }
 
 // ChangePitchBase implementation

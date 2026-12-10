@@ -23,9 +23,8 @@ the pitch without changing the tempo.
 #include "LoadEffects.h"
 #include "PitchName.h"
 
-#if USE_SBSMS
 #include <wx/valgen.h>
-#endif
+#include <wx/panel.h>
 
 #include <wx/checkbox.h>
 #include <wx/choice.h>
@@ -44,7 +43,8 @@ enum {
    ID_ToOctave,
    ID_SemitonesChange,
    ID_FromFrequency,
-   ID_ToFrequency
+   ID_ToFrequency,
+   ID_HighQuality
 };
 
 // We warp the slider to go up to 400%, but user can enter up to 3000%
@@ -68,6 +68,7 @@ BEGIN_EVENT_TABLE(EffectChangePitch, wxEvtHandler)
 
    EVT_TEXT(ID_PercentChange, EffectChangePitch::OnText_PercentChange)
    EVT_SLIDER(ID_PercentChange, EffectChangePitch::OnSlider_PercentChange)
+   EVT_CHECKBOX(ID_HighQuality, EffectChangePitch::OnCheckBox_HighQuality)
 END_EVENT_TABLE()
 
 std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
@@ -186,15 +187,49 @@ std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
       }
       S.EndStatic();
 
-#if USE_SBSMS
       S.StartMultiColumn(2);
       {
-         mUseSBSMSCheckBox = S.Validator<wxGenericValidator>(&mUseSBSMS)
+         mUseSBSMSCheckBox = S.Id(ID_HighQuality)
+            .Validator<wxGenericValidator>(&mUseSBSMS)
             .AddCheckBox(XXO("&Use high quality stretching (slow)"),
                                              mUseSBSMS);
       }
       S.EndMultiColumn();
+
+      // Audacity-DAW: engine and formants, visible only with high quality
+      mHighQualityPanel = S.StartPanel();
+      {
+         S.StartMultiColumn(2);
+         {
+            TranslatableStrings engines{
+               /* i18n-hint: name of a pitch shifting method */
+               XO("Rubber Band R3 (recommended)"),
+               /* i18n-hint: name of a pitch shifting method */
+               XO("Signalsmith Stretch"),
+            };
+#if USE_SBSMS
+            /* i18n-hint: the pitch shifting method Audacity used before */
+            engines.push_back(XO("SBSMS (previous method)"));
 #endif
+            S.Validator<wxGenericValidator>(&mEngine)
+               .AddChoice(XXO("&Engine:"), engines);
+
+            S.Validator<wxGenericValidator>(&mFormantMode)
+               .AddChoice(XXO("&Formant correction:"), {
+                  XO("Off"),
+                  XO("Simple (speaking voice)"),
+                  XO("Professional (music and singing)"),
+               });
+
+            S.Validator<FloatingPointValidator<double>>(
+                  2, &mFormantSemitones,
+                  NumValidatorStyle::TWO_TRAILING_ZEROES,
+                  FormantShift.min, FormantShift.max)
+               .AddTextBox(XXO("Formant shif&t (semitones):"), L"", 8);
+         }
+         S.EndMultiColumn();
+      }
+      S.EndPanel();
 
    }
    S.EndVerticalLay();
@@ -224,10 +259,31 @@ bool EffectChangePitch::TransferDataToWindow(const EffectSettings &)
    Update_Text_ToFrequency();
    Update_Text_PercentChange();
    Update_Slider_PercentChange();
+   UpdateHighQualityOptions();
 
    m_bLoopDetect = false;
 
    return true;
+}
+
+void EffectChangePitch::OnCheckBox_HighQuality(wxCommandEvent &)
+{
+   UpdateHighQualityOptions();
+}
+
+void EffectChangePitch::UpdateHighQualityOptions()
+{
+   if (!mHighQualityPanel || !mUseSBSMSCheckBox)
+      return;
+   const bool show = mUseSBSMSCheckBox->GetValue();
+   if (mHighQualityPanel->IsShown() == show)
+      return;
+   mHighQualityPanel->Show(show);
+   if (mUIParent) {
+      mUIParent->Layout();
+      if (auto top = wxGetTopLevelParent(mUIParent))
+         top->Fit();
+   }
 }
 
 bool EffectChangePitch::TransferDataFromWindow(EffectSettings &)

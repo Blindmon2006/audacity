@@ -20,6 +20,7 @@
 #include <wx/weakref.h>
 
 class wxSlider;
+class wxPanel;
 class wxChoice;
 class wxCheckBox;
 class wxTextCtrl;
@@ -51,6 +52,9 @@ private:
    void OnText_ToFrequency(wxCommandEvent & evt);
 
    void OnText_PercentChange(wxCommandEvent & evt);
+   // Audacity-DAW
+   void OnCheckBox_HighQuality(wxCommandEvent & evt);
+   void UpdateHighQualityOptions();
    void OnSlider_PercentChange(wxCommandEvent & evt);
 
    // helper fns for controls
@@ -81,9 +85,9 @@ private:
    wxTextCtrl* m_pTextCtrl_PercentChange = nullptr;
    wxSlider* m_pSlider_PercentChange = nullptr;
 
-#if USE_SBSMS
    wxCheckBox* mUseSBSMSCheckBox = nullptr;
-#endif
+   //! Audacity-DAW: engine and formant options, shown only for high quality
+   wxPanel* mHighQualityPanel = nullptr;
 };
 
 #   endif // __AUDACITY_EFFECT_CHANGEPITCH__
