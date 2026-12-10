@@ -5,7 +5,7 @@ Library of built-in effects. Implement the UI-agnostic APIs of lib-effects.
 set( SOURCES
    PitchShiftEngines.cpp
    PitchShiftEngines.h
-   ${CMAKE_SOURCE_DIR}/lib-src/rubberband/single/RubberBandSingle.cpp
+   RubberBandBuild.cpp
    AmplifyBase.cpp
    AmplifyBase.h
    AutoDuckBase.cpp
@@ -116,6 +116,6 @@ if( MSVC )
    # Signalsmith Stretch needs more object file sections
    target_compile_options( lib-builtin-effects PRIVATE /bigobj )
    set_source_files_properties(
-      ${CMAKE_SOURCE_DIR}/lib-src/rubberband/single/RubberBandSingle.cpp
+      RubberBandBuild.cpp
       PROPERTIES COMPILE_DEFINITIONS "_USE_MATH_DEFINES;NOMINMAX" )
 endif()
