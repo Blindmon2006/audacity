@@ -9,6 +9,7 @@
 
 **********************************************************************/
 #include "PitchShiftEngines.h"
+#include "PrismaPitchShifter.h"
 #include "SpeechPitchShifter.h"
 
 #include "StaffPadTimeAndPitch.h"
@@ -251,6 +252,13 @@ bool Process(Engine engine, double sampleRate, Channels &channels,
          settings.formantSemitones != 0.0);
    case Engine::Signalsmith:
       return ProcessSignalsmith(sampleRate, channels, settings, progress);
+   case Engine::Prisma: {
+      PrismaPitchShifter::Settings prisma;
+      prisma.pitchRatio = settings.pitchRatio;
+      prisma.formantFactor = FormantFactor(settings);
+      return PrismaPitchShifter::Process(
+         sampleRate, channels, prisma, progress);
+   }
    case Engine::RubberBand:
    default:
       return ProcessRubberBand(sampleRate, channels, settings, progress, true);

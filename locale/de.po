@@ -21939,6 +21939,10 @@ msgid "Signalsmith Stretch"
 msgstr "Signalsmith Stretch"
 
 #: src/effects/ChangePitch.cpp
+msgid "Prisma (own engine)"
+msgstr "Prisma (hauseigene Engine)"
+
+#: src/effects/ChangePitch.cpp
 msgid "SBSMS (previous method)"
 msgstr "SBSMS (bisheriges Verfahren)"
 

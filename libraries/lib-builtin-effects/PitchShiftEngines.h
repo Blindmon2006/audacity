@@ -11,6 +11,7 @@
   Engines:
   - Rubber Band Library, R3 ("finer") engine
   - Signalsmith Stretch
+  - Prisma, the Audacity-DAW's own engine (PrismaPitchShifter)
   Formant handling:
   - Off: formants move with the pitch (classic pitch shift)
   - Speech: pitch-synchronous overlap-add (SpeechPitchShifter, PSOLA), for a
@@ -39,8 +40,9 @@ enum class Engine : int {
    //! Not handled here (Audacity's own SBSMS effect is used instead)
    SBSMS = 2,
    RubberBandR2 = 3,    //!< Rubber Band R2 ("faster")
+   Prisma = 4,          //!< the Audacity-DAW's own engine
 };
-constexpr int NumEngines = 4;
+constexpr int NumEngines = 5;
 
 enum class Formants : int {
    Off = 0,
