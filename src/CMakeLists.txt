@@ -354,6 +354,8 @@ set( SOURCES
       effects/EffectPreview.h
       effects/EffectPresetDialog.cpp
       effects/EffectPresetDialog.h
+      effects/ClipEffectSupport.cpp
+      effects/ClipEffectSupport.h
       effects/EffectUI.cpp
       $<$<BOOL:${wxIS_MAC}>:effects/EffectUI.mm>
       effects/EffectUI.h

@@ -9,6 +9,7 @@
 
 **********************************************************************/
 #include "AudacityApplicationLogic.h"
+#include <optional>
 #include "BasicUI.h"
 #include "CommandManager.h"
 #include "Effect.h"
@@ -22,6 +23,20 @@
 #include "ViewInfo.h"
 #include "Viewport.h"
 #include "WaveTrack.h"
+
+namespace
+{
+AudacityApplicationLogic::ClipEffectHooks& ClipHooks()
+{
+   static AudacityApplicationLogic::ClipEffectHooks hooks;
+   return hooks;
+}
+} // namespace
+
+void AudacityApplicationLogic::SetClipEffectHooks(ClipEffectHooks hooks)
+{
+   ClipHooks() = std::move(hooks);
+}
 
 /// DoEffect() takes a PluginID and executes the associated effect.
 ///
@@ -94,6 +109,9 @@ bool AudacityApplicationLogic::DoEffect(
 
    em.SetSkipStateFlag(false);
    success = false;
+   // Audacity-DAW: set when the effect is to become a clip effect
+   bool asClipEffect = false;
+   std::optional<EffectSettings> clipEffectSettings;
    if (auto effect = dynamic_cast<Effect*>(em.GetEffect(ID)))
    {
       if (const auto pSettings = em.GetDefaultSettings(ID))
@@ -101,7 +119,9 @@ bool AudacityApplicationLogic::DoEffect(
          const auto pAccess =
             std::make_shared<SimpleEffectSettingsAccess>(*pSettings);
          const auto finder = [effect, pAccess, flags,
-                              cb = std::move(showEffectHostInterfaceCb)](
+                              cb = std::move(showEffectHostInterfaceCb),
+                              &asClipEffect, &clipEffectSettings, &project,
+                              &ID](
                                 EffectSettings& settings)
             -> std::optional<std::shared_ptr<EffectInstanceEx>> {
             // Prompting will be bypassed when applying an effect that has
@@ -121,6 +141,14 @@ bool AudacityApplicationLogic::DoEffect(
                   // Retrieve again after the dialog modified settings
                   settings = pAccess->Get();
             }
+            // Audacity-DAW: skip the processing, the effect goes on clips
+            if (const auto &canApply = ClipHooks().canApply;
+                canApply && canApply(ID, project, flags))
+            {
+               asClipEffect = true;
+               clipEffectSettings = settings;
+               return {};
+            }
             return { pInstanceEx };
          };
          pAccess->ModifySettings([&](EffectSettings& settings) {
@@ -129,6 +157,9 @@ bool AudacityApplicationLogic::DoEffect(
                flags, pAccess);
             return nullptr;
          });
+         if (asClipEffect && clipEffectSettings && ClipHooks().apply)
+            success = ClipHooks().apply(ID, *effect, *clipEffectSettings,
+               project);
       }
    }
 

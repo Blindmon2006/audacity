@@ -239,6 +239,7 @@ WaveClip::WaveClip(
    const WaveClip& orig, const SampleBlockFactoryPtr& factory,
    bool copyCutlines, CreateToken token)
    : mCentShift { orig.mCentShift }
+   , mClipEffects { orig.mClipEffects }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -282,6 +283,8 @@ WaveClip::WaveClip(
    const WaveClip& orig, const SampleBlockFactoryPtr& factory,
    bool copyCutlines, double t0, double t1)
    : mCentShift { orig.mCentShift }
+   , mClipEffects { orig.mClipEffects }
+   , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
    , mProjectTempo { orig.mProjectTempo }
@@ -631,6 +634,16 @@ double WaveClip::GetStretchRatio() const
    return mClipStretchRatio * dstSrcRatio;
 }
 
+const ClipEffects &WaveClip::GetClipEffects() const
+{
+   return mClipEffects;
+}
+
+void WaveClip::SetClipEffects(ClipEffects effects)
+{
+   mClipEffects = std::move(effects);
+}
+
 int WaveClip::GetCentShift() const
 {
    return mCentShift;
@@ -943,6 +956,7 @@ static constexpr auto PitchAndSpeedPreset_attr = "pitchAndSpeedPreset";
 static constexpr auto RawAudioTempo_attr = "rawAudioTempo";
 static constexpr auto ClipStretchRatio_attr = "clipStretchRatio";
 static constexpr auto Name_attr = "name";
+static constexpr auto ClipEffects_attr = "clipEffects";
 
 bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &attrs)
 {
@@ -1004,6 +1018,12 @@ bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &a
          {
             if(value.IsStringView())
                SetName(value.ToWString());
+         }
+         else if (attr == ClipEffects_attr)
+         {
+            if (value.IsStringView())
+               mClipEffects = DecodeClipEffects(
+                  wxString(value.ToWString()).ToStdString(wxConvUTF8));
          }
          else if (Attachments::FindIf(
             [&](WaveClipListener &listener){
@@ -1083,6 +1103,9 @@ void WaveClip::WriteXML(size_t ii, XMLWriter &xmlFile) const
    xmlFile.WriteAttr(RawAudioTempo_attr, mRawAudioTempo.value_or(0.), 8);
    xmlFile.WriteAttr(ClipStretchRatio_attr, mClipStretchRatio, 8);
    xmlFile.WriteAttr(Name_attr, mName);
+   if (!mClipEffects.empty())
+      xmlFile.WriteAttr(ClipEffects_attr,
+         wxString::FromUTF8(EncodeClipEffects(mClipEffects)));
    Attachments::ForEach([&](const WaveClipListener &listener){
       listener.WriteXMLAttributes(xmlFile);
    });
@@ -1119,6 +1142,7 @@ bool WaveClip::Paste(double t0, const WaveClip& o)
       // Empty clip: we're flexible and adopt the other's pitch and stretch.
       mPitchAndSpeedPreset = other.mPitchAndSpeedPreset;
       mCentShift = other.mCentShift;
+      mClipEffects = other.mClipEffects;
       mClipStretchRatio = other.mClipStretchRatio;
       mRawAudioTempo = other.mRawAudioTempo;
       mProjectTempo = other.mProjectTempo;

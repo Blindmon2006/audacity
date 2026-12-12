@@ -14,6 +14,7 @@
 #include "PrismaTimeAndPitch.h"
 #include <cassert>
 #include <cmath>
+#include <algorithm>
 #include <functional>
 
 namespace
@@ -36,14 +37,27 @@ GetTotalNumSamplesToProduce(const ClipInterface& clip, double durationToDiscard)
                            clip.GetStretchRatio() -
                         durationToDiscard * clip.GetRate() + .5 };
 }
+
+// Audacity-DAW: how much of the clip before the start to compute silently
+double PrerollDuration(
+   const ClipInterface& clip, double durationToDiscard,
+   PlaybackDirection direction)
+{
+   constexpr double maxPreroll = 2.0;
+   if (direction != PlaybackDirection::forward || durationToDiscard <= 0 ||
+       !HasClipEffectProcessorFactory() || !AnyActive(clip.GetClipEffects()))
+      return 0.0;
+   return std::min(durationToDiscard, maxPreroll);
+}
 } // namespace
 
 ClipSegment::ClipSegment(
    const ClipInterface& clip, double durationToDiscard,
    PlaybackDirection direction)
-    : mTotalNumSamplesToProduce { GetTotalNumSamplesToProduce(
-         clip, durationToDiscard) }
-    , mSource { clip, durationToDiscard, direction }
+    : mPrerollDuration { PrerollDuration(clip, durationToDiscard, direction) }
+    , mTotalNumSamplesToProduce { GetTotalNumSamplesToProduce(
+         clip, durationToDiscard - mPrerollDuration) }
+    , mSource { clip, durationToDiscard - mPrerollDuration, direction }
     , mPreserveFormants { clip.GetPitchAndSpeedPreset() ==
                           PitchAndSpeedPreset::OptimizeForVoice }
     , mCentShift { clip.GetCentShift() }
@@ -64,6 +78,15 @@ ClipSegment::ClipSegment(
           })
     }
 {
+   // Audacity-DAW: clip effects (forward playback only)
+   if (direction == PlaybackDirection::forward &&
+       AnyActive(clip.GetClipEffects()))
+      mEffects = ClipEffectChain::Create(clip.GetClipEffects(), clip.GetRate(),
+         clip.NChannels(), [this](float* const* buffers, size_t numSamples) {
+            ReadStretched(buffers, numSamples);
+         });
+   mPrerollRemaining = std::min(mTotalNumSamplesToProduce,
+      sampleCount { mPrerollDuration * clip.GetRate() + 0.5 });
 }
 
 ClipSegment::~ClipSegment()
@@ -72,7 +95,7 @@ ClipSegment::~ClipSegment()
    mOnFormantPreservationChangeSubscription.Reset();
 }
 
-size_t ClipSegment::GetFloats(float* const* buffers, size_t numSamples)
+void ClipSegment::ApplyPendingChanges()
 {
    // Check if formant preservation of pitch shift needs to be updated.
    // This approach is not immune to a race condition, but it is unlikely and
@@ -85,11 +108,51 @@ size_t ClipSegment::GetFloats(float* const* buffers, size_t numSamples)
       mStretcher->OnFormantPreservationChange(mPreserveFormants);
    if (mUpdateCentShift.exchange(false))
       mStretcher->OnCentShiftChange(mCentShift);
+}
+
+void ClipSegment::ReadStretched(float* const* buffers, size_t numSamples)
+{
+   // The stretched clip, then silence (clip effects may read beyond the end)
+   const auto numFromClip = limitSampleBufferSize(
+      numSamples, mTotalNumSamplesToProduce - mTotalNumSamplesStretched);
+   if (numFromClip > 0)
+      mStretcher->GetSamples(buffers, numFromClip);
+   for (auto i = 0u; i < mSource.NChannels(); ++i)
+      std::fill(buffers[i] + numFromClip, buffers[i] + numSamples, 0.f);
+   mTotalNumSamplesStretched += numFromClip;
+}
+
+size_t ClipSegment::GetFloats(float* const* buffers, size_t numSamples)
+{
+   ApplyPendingChanges();
+   // Audacity-DAW: compute (and drop) the pre-roll first
+   while (mPrerollRemaining > 0)
+   {
+      const auto n = limitSampleBufferSize(numSamples, mPrerollRemaining);
+      if (mEffects)
+         mEffects->Read(buffers, n);
+      else
+         ReadStretched(buffers, n);
+      mPrerollRemaining -= n;
+      mTotalNumSamplesProduced += n;
+   }
    const auto numSamplesToProduce = limitSampleBufferSize(
       numSamples, mTotalNumSamplesToProduce - mTotalNumSamplesProduced);
-   mStretcher->GetSamples(buffers, numSamplesToProduce);
+   if (mEffects)
+      mEffects->Read(buffers, numSamplesToProduce);
+   else
+      ReadStretched(buffers, numSamplesToProduce);
    mTotalNumSamplesProduced += numSamplesToProduce;
    return numSamplesToProduce;
+}
+
+std::unique_ptr<AudioSegmentTail> ClipSegment::TakeTail()
+{
+   if (!mEffects || !Empty())
+      return nullptr;
+   // The tail outlives this segment: stop asking it for audio
+   mEffects->EndOfSource();
+   return std::move(mEffects);
 }
 
 bool ClipSegment::Empty() const

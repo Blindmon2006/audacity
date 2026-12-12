@@ -21981,3 +21981,61 @@ msgstr "Sprechstimme (PSOLA)"
 #: src/effects/ChangePitch.cpp
 msgid "Speaking voice (spectral)"
 msgstr "Sprechstimme (spektral)"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Clip Effects"
+msgstr "Clip-Effekte"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Effects of the clip, in processing order"
+msgstr "Effekte des Clips, in der Reihenfolge der Verarbeitung"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Effects of the clip"
+msgstr "Effekte des Clips"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "&On/Off"
+msgstr "&Ein/Aus"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "&Apply Permanently"
+msgstr "Fest an&wenden"
+
+#: src/effects/ClipEffectSupport.cpp
+#, c-format
+msgid "%d. %s"
+msgstr "%d. %s"
+
+#: src/effects/ClipEffectSupport.cpp
+#, c-format
+msgid "%s (off)"
+msgstr "%s (aus)"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "(no effects)"
+msgstr "(keine Effekte)"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "There is no clip at the cursor position of the focused track."
+msgstr "In der fokussierten Spur gibt es an der Cursorposition keinen Clip."
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Applied clip effects permanently"
+msgstr "Clip-Effekte fest angewendet"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Apply Clip Effects"
+msgstr "Clip-Effekte anwenden"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Changed clip effects"
+msgstr "Clip-Effekte geändert"
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Clip &Effects..."
+msgstr "Clip-&Effekte..."
+
+#: src/effects/ClipEffectSupport.cpp
+msgid "Apply effects &instantly as clip effects (where possible)"
+msgstr "Effekte so&fort als Clip-Effekte anwenden (wo möglich)"

@@ -13,7 +13,23 @@
 
 #include "SampleCount.h"
 
+#include <memory>
 #include <vector>
+
+/**
+ * @brief Sound that goes on after a segment has ended (for instance the
+ * reverberation of a clip effect); it is mixed into whatever follows.
+ */
+class STRETCHING_SEQUENCE_API AudioSegmentTail
+{
+public:
+   virtual ~AudioSegmentTail();
+   /**
+    * @brief Adds the next `numSamples` samples to `buffers`.
+    * @return false when the tail has died away and can be dropped
+    */
+   virtual bool MixInto(float *const *buffers, size_t numSamples) = 0;
+};
 
 /**
  * @brief A generalization for audio segments, whether clips or silence between
@@ -43,4 +59,10 @@ public:
     * @brief Whether the segment has no more samples to provide.
     */
    virtual bool Empty() const = 0;
+
+   /**
+    * @brief Once Empty(), hands over what still sounds after the segment.
+    * Default: nothing.
+    */
+   virtual std::unique_ptr<AudioSegmentTail> TakeTail();
 };

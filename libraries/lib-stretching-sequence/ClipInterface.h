@@ -14,6 +14,7 @@
 #include "Observer.h"
 #include "SampleCount.h"
 #include "SampleFormat.h"
+#include "ClipEffects.h"
 
 class STRETCHING_SEQUENCE_API ClipTimes
 {
@@ -63,6 +64,10 @@ public:
    [[nodiscard]] virtual Observer::Subscription
    SubscribeToPitchAndSpeedPresetChange(
       std::function<void(PitchAndSpeedPreset)> cb) const = 0;
+
+   //! Audacity-DAW: non-destructive effects of the clip, in processing order.
+   //! Default: none
+   virtual const ClipEffects &GetClipEffects() const;
 };
 
 using ClipConstHolders = std::vector<std::shared_ptr<const ClipInterface>>;

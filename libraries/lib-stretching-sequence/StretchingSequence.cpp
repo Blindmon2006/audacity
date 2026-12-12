@@ -11,6 +11,7 @@
 #include "StretchingSequence.h"
 #include "AudioSegment.h"
 #include "AudioSegmentFactory.h"
+#include "ClipEffects.h"
 #include "PrismaTimeAndPitch.h"
 
 #include <cassert>
@@ -36,6 +37,7 @@ StretchingSequence::StretchingSequence(
 
 void StretchingSequence::ResetCursor(double t, PlaybackDirection direction)
 {
+   mTails.clear();
    mAudioSegments =
       mAudioSegmentFactory->CreateAudioSegmentSequence(t, direction);
    mActiveAudioSegmentIt = mAudioSegments.begin();
@@ -49,6 +51,7 @@ bool StretchingSequence::GetNext(
    if (!mExpectedStart.has_value())
       ResetCursor(0., PlaybackDirection::forward);
    auto numProcessedSamples = 0u;
+   std::vector<std::pair<std::unique_ptr<AudioSegmentTail>, size_t>> newTails;
    while (numProcessedSamples < numSamples &&
           mActiveAudioSegmentIt != mAudioSegments.end())
    {
@@ -64,7 +67,12 @@ bool StretchingSequence::GetNext(
                                             // time-stretching algorithm with
                                             // reversed samples already.
       if (segment->Empty())
+      {
+         // Audacity-DAW: let clip effects ring on, starting right here
+         if (auto tail = segment->TakeTail())
+            newTails.emplace_back(std::move(tail), numProcessedSamples);
          ++mActiveAudioSegmentIt;
+      }
    }
    const auto remaining = numSamples - numProcessedSamples;
    if (remaining > 0u)
@@ -76,6 +84,25 @@ bool StretchingSequence::GetNext(
          offsetBuffers, buffers, mSequence.NChannels(), numProcessedSamples);
       for (auto i = 0u; i < mSequence.NChannels(); ++i)
          std::fill(offsetBuffers[i], offsetBuffers[i] + remaining, 0.f);
+   }
+   // Audacity-DAW: mix the tails of clip effects
+   {
+      const auto nChannels = mSequence.NChannels();
+      float* offsetBuffers[2] {};
+      for (auto it = mTails.begin(); it != mTails.end();)
+      {
+         if ((*it)->MixInto(buffers, numSamples))
+            ++it;
+         else
+            it = mTails.erase(it);
+      }
+      for (auto& [tail, offset] : newTails)
+      {
+         GetOffsetBuffer(offsetBuffers, buffers, nChannels, offset);
+         if (offset >= numSamples ||
+             tail->MixInto(offsetBuffers, numSamples - offset))
+            mTails.push_back(std::move(tail));
+      }
    }
    mExpectedStart =
       mPlaybackDirection == PlaybackDirection::forward ?

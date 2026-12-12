@@ -364,6 +364,9 @@ public:
     * TimeAndPitchInterface::MaxCent`
     */
    bool SetCentShift(int cents);
+   //! Audacity-DAW: non-destructive clip effects
+   const ClipEffects &GetClipEffects() const override;
+   void SetClipEffects(ClipEffects effects);
    int GetCentShift() const override;
    [[nodiscard]] Observer::Subscription
    SubscribeToCentShiftChange(std::function<void(int)> cb) const override;
@@ -953,6 +956,8 @@ private:
 
    PitchAndSpeedPreset mPitchAndSpeedPreset { PitchAndSpeedPreset::Default };
    int mCentShift { 0 };
+   //! Audacity-DAW
+   ClipEffects mClipEffects;
 
    // Used in GetStretchRatio which computes the factor, by which the sample
    // interval is multiplied, to get a realtime duration.

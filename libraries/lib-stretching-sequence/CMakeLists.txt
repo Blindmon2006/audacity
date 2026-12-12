@@ -15,6 +15,8 @@ set( SOURCES
    AudioSegmentFactoryInterface.h
    AudioSegmentSampleView.cpp
    AudioSegmentSampleView.h
+   ClipEffects.cpp
+   ClipEffects.h
    ClipInterface.cpp
    ClipInterface.h
    ClipSegment.cpp

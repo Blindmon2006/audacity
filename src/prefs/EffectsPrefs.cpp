@@ -19,6 +19,7 @@
 
 
 #include "EffectsPrefs.h"
+#include "../effects/ClipEffectSupport.h"
 
 #include <wx/choice.h>
 #include <wx/defs.h>
@@ -283,6 +284,10 @@ void EffectsPrefs::PopulateOrExchange(ShuttleGui & S)
           .TieChoice( XXO("Realtime effect o&rganization:"), RealtimeEffectsGroupBy);
       }
       S.EndMultiColumn();
+      // Audacity-DAW
+      S.TieCheckBox(
+         XXO("Apply effects &instantly as clip effects (where possible)"),
+         ApplyEffectsAsClipEffects);
    }
    S.EndStatic();
 

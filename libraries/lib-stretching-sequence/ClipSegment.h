@@ -11,6 +11,7 @@
 #pragma once
 
 #include "AudioSegment.h"
+#include "ClipEffects.h"
 #include "ClipTimeAndPitchSource.h"
 #include "Observer.h"
 #include "PlaybackDirection.h"
@@ -38,8 +39,15 @@ public:
    size_t GetFloats(float* const* buffers, size_t numSamples) override;
    bool Empty() const override;
    size_t NChannels() const override;
+   std::unique_ptr<AudioSegmentTail> TakeTail() override;
 
 private:
+   void ApplyPendingChanges();
+   void ReadStretched(float* const* buffers, size_t numSamples);
+
+   //! Audacity-DAW: seconds of the clip before the requested start that are
+   //! computed silently so that clip effects (reverb...) are already running
+   const double mPrerollDuration;
    const sampleCount mTotalNumSamplesToProduce;
    sampleCount mTotalNumSamplesProduced = 0;
    ClipTimeAndPitchSource mSource;
@@ -53,4 +61,10 @@ private:
    std::unique_ptr<TimeAndPitchInterface> mStretcher;
    Observer::Subscription mOnSemitoneShiftChangeSubscription;
    Observer::Subscription mOnFormantPreservationChangeSubscription;
+
+   //! Audacity-DAW: clip effects
+   std::unique_ptr<ClipEffectChain> mEffects;
+   //! Samples taken from the stretcher (the effects may read ahead)
+   sampleCount mTotalNumSamplesStretched = 0;
+   sampleCount mPrerollRemaining = 0;
 };

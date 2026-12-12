@@ -3383,6 +3383,10 @@ bool WaveTrack::MergeClips(int clipidx1, int clipidx2)
    if (!clip1->HasEqualPitchAndSpeed(*clip2))
       return false;
 
+   // Audacity-DAW: clips with different clip effects stay apart
+   if (clip1->GetClipEffects() != clip2->GetClipEffects())
+      return false;
+
    // Append data from second clip to first clip
    // use Strong-guarantee
    bool success = clip1->Paste(clip1->GetPlayEndTime(), *clip2);
