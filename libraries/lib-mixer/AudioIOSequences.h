@@ -13,6 +13,7 @@
 #define __AUDACITY_AUDIO_IO_SEQUENCES__
 
 #include "WideSampleSequence.h"
+#include <optional>
 class ChannelGroup;
 
 /*!
@@ -30,6 +31,13 @@ struct MIXER_API PlayableSequence : WideSampleSequence {
 
    //! May vary asynchronously
    virtual bool GetMute() const = 0;
+
+   //! Audacity-DAW: whether effects of this sequence may sound on after its
+   //! input ends (reverb, echo...). Default: no
+   virtual bool HasEffectTails() const;
+   //! Audacity-DAW: from time `t` on only the effects ring out; no new audio
+   //! is read. nullopt: play normally. Default: does nothing
+   virtual void SetInputEnd(std::optional<double> t) const;
 };
 
 using ConstPlayableSequences =

@@ -65,4 +65,11 @@ public:
     * Default: nothing.
     */
    virtual std::unique_ptr<AudioSegmentTail> TakeTail();
+
+   /**
+    * @brief Audacity-DAW: the input stops here (playback was stopped); hands
+    * over what still sounds, even if the segment is not Empty(). Default:
+    * nothing.
+    */
+   virtual std::unique_ptr<AudioSegmentTail> Cut();
 };

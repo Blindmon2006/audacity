@@ -16,6 +16,7 @@
 #include <cmath>
 #include <algorithm>
 #include <functional>
+#include <vector>
 
 namespace
 {
@@ -122,20 +123,34 @@ void ClipSegment::ReadStretched(float* const* buffers, size_t numSamples)
    mTotalNumSamplesStretched += numFromClip;
 }
 
-size_t ClipSegment::GetFloats(float* const* buffers, size_t numSamples)
+void ClipSegment::RunPreroll()
 {
-   ApplyPendingChanges();
-   // Audacity-DAW: compute (and drop) the pre-roll first
+   // Audacity-DAW: compute (and drop) the pre-roll
+   if (mPrerollRemaining <= 0)
+      return;
+   constexpr size_t blockSize = 1024;
+   const auto nChannels = mSource.NChannels();
+   std::vector<std::vector<float>> scratch(
+      nChannels, std::vector<float>(blockSize));
+   std::vector<float*> pointers;
+   for (auto& channel : scratch)
+      pointers.push_back(channel.data());
    while (mPrerollRemaining > 0)
    {
-      const auto n = limitSampleBufferSize(numSamples, mPrerollRemaining);
+      const auto n = limitSampleBufferSize(blockSize, mPrerollRemaining);
       if (mEffects)
-         mEffects->Read(buffers, n);
+         mEffects->Read(pointers.data(), n);
       else
-         ReadStretched(buffers, n);
+         ReadStretched(pointers.data(), n);
       mPrerollRemaining -= n;
       mTotalNumSamplesProduced += n;
    }
+}
+
+size_t ClipSegment::GetFloats(float* const* buffers, size_t numSamples)
+{
+   ApplyPendingChanges();
+   RunPreroll();
    const auto numSamplesToProduce = limitSampleBufferSize(
       numSamples, mTotalNumSamplesToProduce - mTotalNumSamplesProduced);
    if (mEffects)
@@ -144,6 +159,16 @@ size_t ClipSegment::GetFloats(float* const* buffers, size_t numSamples)
       ReadStretched(buffers, numSamplesToProduce);
    mTotalNumSamplesProduced += numSamplesToProduce;
    return numSamplesToProduce;
+}
+
+std::unique_ptr<AudioSegmentTail> ClipSegment::Cut()
+{
+   if (!mEffects)
+      return nullptr;
+   // So that the effects are in the state they would have here
+   RunPreroll();
+   mEffects->EndOfSource();
+   return std::move(mEffects);
 }
 
 std::unique_ptr<AudioSegmentTail> ClipSegment::TakeTail()

@@ -40,10 +40,12 @@ public:
    bool Empty() const override;
    size_t NChannels() const override;
    std::unique_ptr<AudioSegmentTail> TakeTail() override;
+   std::unique_ptr<AudioSegmentTail> Cut() override;
 
 private:
    void ApplyPendingChanges();
    void ReadStretched(float* const* buffers, size_t numSamples);
+   void RunPreroll();
 
    //! Audacity-DAW: seconds of the clip before the requested start that are
    //! computed silently so that clip effects (reverb...) are already running

@@ -157,7 +157,7 @@ namespace {
 // The default binding for Shift+SPACE.
 void OnPlayOnceOrStop(const CommandContext &context)
 {
-   if (TransportUtilities::DoStopPlaying(context.project))
+   if (TransportUtilities::DoStopPlaying(context.project, true))
       return;
    TransportUtilities::DoStartPlaying(context.project);
 }
@@ -172,7 +172,7 @@ void OnPlayStopSelect(const CommandContext &context)
 void OnPlayDefaultOrStop(const CommandContext &context)
 {
    auto &project = context.project;
-   if (TransportUtilities::DoStopPlaying(project))
+   if (TransportUtilities::DoStopPlaying(project, true))
       return;
 
    if( !MakeReadyToPlay(project) )
@@ -482,6 +482,12 @@ void OnToggleAutomatedInputLevelAdjustment(
 
 void OnStop(const CommandContext &context)
 {
+   // Audacity-DAW: let effect tails ring out; pressed again, stop at once
+   auto audioIO = AudioIO::Get();
+   if (audioIO->IsStreamActive(
+          ProjectAudioIO::Get(context.project).GetAudioIOToken()) &&
+       audioIO->RequestTailStop())
+      return;
    ProjectAudioManager::Get( context.project ).Stop();
 }
 

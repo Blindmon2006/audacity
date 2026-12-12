@@ -8,3 +8,8 @@ std::unique_ptr<AudioSegmentTail> AudioSegment::TakeTail()
 {
    return nullptr;
 }
+
+std::unique_ptr<AudioSegmentTail> AudioSegment::Cut()
+{
+   return nullptr;
+}

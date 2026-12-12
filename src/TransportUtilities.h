@@ -35,7 +35,10 @@ struct AUDACITY_DLL_API TransportUtilities
 
    static void DoStartPlaying(
       const CommandContext &context, bool newDefault = false);
-   static bool DoStopPlaying(const CommandContext &context);
+   //! @param letRingOut Audacity-DAW: let effect tails (reverb, echo) ring
+   //! out instead of cutting them off
+   static bool DoStopPlaying(const CommandContext &context,
+      bool letRingOut = false);
 
 };
 

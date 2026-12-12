@@ -174,6 +174,11 @@ public:
 
    // Part of the callback
    int CallbackDoSeek();
+   // Audacity-DAW: part of the callback, see AudioIO::RequestTailStop()
+   int CallbackDoTailStop();
+   // Audacity-DAW: part of the callback; notices when the tails have faded
+   void CallbackWatchTail(float *const *buffers, unsigned numChannels,
+      unsigned long frames);
 
    // Part of the callback
    void CallbackCheckCompletion(
@@ -282,6 +287,16 @@ public:
    size_t mMetronomeClickPos{ 0 };
    //! Frames consumed from the time queue since it was last primed
    unsigned long long mMetronomeFrames{ 0 };
+
+   // Audacity-DAW: effect tails (reverb, echo) ring out when playback ends or
+   // is stopped. Decided when the stream starts.
+   bool mTailEnabled{ false };
+   //! Sequence time from which only tails sound
+   std::atomic<double> mTailFrom{ 0.0 };
+   std::atomic<bool> mTailStopRequested{ false };
+   std::atomic<bool> mTailStopping{ false };
+   std::atomic<bool> mTailFinished{ false };
+   unsigned long mTailQuietFrames{ 0 };
    // Temporary buffers, each as large as the playback buffers
    std::vector<SampleBuffer> mScratchBuffers;
    std::vector<float *> mScratchPointers; //!< pointing into mScratchBuffers
@@ -493,6 +508,13 @@ public:
    /** \brief Move the playback / recording position of the current stream
     * by the specified amount from where it is now */
    void SeekStream(double seconds) { mSeek = seconds; }
+
+   /** \brief Audacity-DAW: stop reading audio here, but let effects ring out
+    * (the stream ends by itself when they have faded)
+    * @return false if that is not possible now; then stop as usual */
+   bool RequestTailStop();
+   //! Audacity-DAW: whether effects are ringing out after a stop request
+   bool IsTailStopping() const;
 
    using PostRecordingAction = std::function<void()>;
 

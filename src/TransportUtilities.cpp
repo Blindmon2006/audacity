@@ -151,7 +151,8 @@ void TransportUtilities::RecordAndWait(
 
 // Returns true if this project was stopped, otherwise false.
 // (it may though have stopped another project playing)
-bool TransportUtilities::DoStopPlaying(const CommandContext &context)
+bool TransportUtilities::DoStopPlaying(const CommandContext &context,
+   bool letRingOut)
 {
    auto &project = context.project;
    auto &projectAudioManager = ProjectAudioManager::Get(project);
@@ -161,6 +162,20 @@ bool TransportUtilities::DoStopPlaying(const CommandContext &context)
 
    //If this project is playing, stop playing, make sure everything is unpaused.
    if (gAudioIO->IsStreamActive(token)) {
+      if (letRingOut) {
+         // Audacity-DAW
+         auto audioIO = AudioIO::Get();
+         if (audioIO->IsTailStopping()) {
+            // Pressed again while effects ring out: stop at once and
+            // let the caller start playing anew
+            projectAudioManager.Stop();
+            return false;
+         }
+         if (audioIO->RequestTailStop()) {
+            toolbar.SetStop();      //Pushes stop down
+            return true;
+         }
+      }
       toolbar.SetStop();         //Pushes stop down
       projectAudioManager.Stop();
       // Playing project was stopped.  All done.

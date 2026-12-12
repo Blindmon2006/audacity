@@ -29,6 +29,10 @@ public:
    std::vector<std::shared_ptr<AudioSegment>> CreateAudioSegmentSequence(
       double playbackStartTime, PlaybackDirection) override;
 
+   bool HasClipEffects() const override;
+   std::vector<std::unique_ptr<AudioSegmentTail>>
+   CreateTailsBefore(double t) override;
+
 private:
    std::vector<std::shared_ptr<AudioSegment>>
    CreateAudioSegmentSequenceForward(double playbackStartTime);

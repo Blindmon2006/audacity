@@ -11,6 +11,15 @@
 
 PlayableSequence::~PlayableSequence() = default;
 
+bool PlayableSequence::HasEffectTails() const
+{
+   return false;
+}
+
+void PlayableSequence::SetInputEnd(std::optional<double>) const
+{
+}
+
 RecordableSequence::~RecordableSequence() = default;
 
 OtherPlayableSequence::~OtherPlayableSequence() = default;

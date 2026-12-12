@@ -12,6 +12,7 @@
 #include "AudioSegmentFactory.h"
 #include "ClipInterface.h"
 #include "ClipSegment.h"
+#include "ClipInterface.h"
 #include "SilenceSegment.h"
 #include "TimeAndPitchInterface.h"
 
@@ -95,4 +96,59 @@ AudioSegmentFactory::CreateAudioSegmentSequenceBackward(double t0)
       t0 = clip->GetPlayStartTime();
    }
    return segments;
+}
+
+bool AudioSegmentFactory::HasClipEffects() const
+{
+   for (const auto &clip : mClips)
+      if (clip && AnyActive(clip->GetClipEffects()))
+         return true;
+   return false;
+}
+
+std::vector<std::unique_ptr<AudioSegmentTail>>
+AudioSegmentFactory::CreateTailsBefore(double t)
+{
+   // Audacity-DAW: replay the last seconds of clips with effects that ended
+   // shortly before t, silently, and bring their tails up to t
+   constexpr double lookback = 3.0;
+   constexpr size_t blockSize = 1024;
+   std::vector<std::unique_ptr<AudioSegmentTail>> tails;
+   for (const auto &clip : mClips)
+   {
+      if (!clip || !AnyActive(clip->GetClipEffects()))
+         continue;
+      const double end = clip->GetPlayEndTime();
+      if (end > t || end <= t - lookback)
+         continue;
+      const double duration = end - clip->GetPlayStartTime();
+      ClipSegment segment { *clip, std::max(0.0, duration - lookback),
+                            PlaybackDirection::forward };
+      const auto nChannels = segment.NChannels();
+      std::vector<std::vector<float>> scratch(
+         nChannels, std::vector<float>(blockSize));
+      std::vector<float*> pointers;
+      for (auto& channel : scratch)
+         pointers.push_back(channel.data());
+      while (!segment.Empty())
+         if (segment.GetFloats(pointers.data(), blockSize) == 0)
+            break;
+      auto tail = segment.TakeTail();
+      if (!tail)
+         continue;
+      auto skip = static_cast<long long>((t - end) * mSampleRate + 0.5);
+      bool alive = true;
+      while (skip > 0 && alive)
+      {
+         const auto n = static_cast<size_t>(
+            std::min<long long>(skip, blockSize));
+         for (auto& channel : scratch)
+            std::fill(channel.begin(), channel.end(), 0.f);
+         alive = tail->MixInto(pointers.data(), n);
+         skip -= n;
+      }
+      if (alive)
+         tails.push_back(std::move(tail));
+   }
+   return tails;
 }
