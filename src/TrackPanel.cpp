@@ -425,6 +425,9 @@ void TrackPanel::OnTimer(wxTimerEvent& )
    auto &projectAudioIO = ProjectAudioIO::Get( *p );
    auto gAudioIO = AudioIO::Get();
 
+   // Audacity-DAW: release the device when effect tails have faded
+   gAudioIO->ServiceTails();
+
    // Check whether we were playing or recording, but the stream has stopped.
    if (projectAudioIO.GetAudioIOToken()>0 && !IsAudioActive())
    {

@@ -174,11 +174,21 @@ public:
 
    // Part of the callback
    int CallbackDoSeek();
-   // Audacity-DAW: part of the callback, see AudioIO::RequestTailStop()
-   int CallbackDoTailStop();
-   // Audacity-DAW: part of the callback; notices when the tails have faded
-   void CallbackWatchTail(float *const *buffers, unsigned numChannels,
-      unsigned long frames);
+
+   // Audacity-DAW: effect tails (reverb, echo) that ring out after playback
+   // stopped, independently of the transport, like on a separate bus
+   struct TailBus;
+   //! Part of the callback: mixes ringing tails; switches from the transport
+   //! to the tail of a stop when its time comes
+   //! @return frame of this buffer where the transport ended, or `frames`
+   unsigned long CallbackMixTails(float *outputFloats, unsigned long frames,
+      unsigned numChannels, float volume);
+   //! The callback once the transport has ended: only tails sound
+   int TailOnlyCallback(float *outputBuffer, unsigned long frames);
+   //! Exchange thread: computes the tails for a stop or for the end
+   void ServiceTailRequests();
+   //! Frees all tails; only while no callback can run
+   void FreeTails();
 
    // Part of the callback
    void CallbackCheckCompletion(
@@ -288,15 +298,37 @@ public:
    //! Frames consumed from the time queue since it was last primed
    unsigned long long mMetronomeFrames{ 0 };
 
-   // Audacity-DAW: effect tails (reverb, echo) ring out when playback ends or
-   // is stopped. Decided when the stream starts.
-   bool mTailEnabled{ false };
-   //! Sequence time from which only tails sound
-   std::atomic<double> mTailFrom{ 0.0 };
+   // Audacity-DAW: effect tails; see TailBus
+   //! Decided when the stream starts
+   bool mTailsAllowed{ false };
+   bool mTailLooping{ false };
+   //! Where the transport ends by itself, when not looping
+   double mTailEndTime{ 0.0 };
+   //! Exchange thread: the tail for the end was computed
+   bool mEndTailComputed{ false };
+   //! Main thread → exchange thread: compute the tail for a stop
    std::atomic<bool> mTailStopRequested{ false };
-   std::atomic<bool> mTailStopping{ false };
-   std::atomic<bool> mTailFinished{ false };
-   unsigned long mTailQuietFrames{ 0 };
+   std::atomic<double> mTailStopTime{ 0.0 };
+   //! Main thread: a stop with tails is under way
+   std::atomic<bool> mTailStopScheduled{ false };
+   std::chrono::steady_clock::time_point mTailStopRequestedAt;
+   //! Exchange thread → callback
+   std::atomic<TailBus*> mTailHandoff{ nullptr };
+   //! Callback-owned (or while no callback runs, main thread)
+   std::unique_ptr<TailBus> mPendingStopTail;
+   std::vector<std::unique_ptr<TailBus>> mActiveTails;
+   //! The callback has switched from the transport to the tails
+   std::atomic<bool> mTailOnly{ false };
+   //! A callback for the tails only has begun, so no callback touches the
+   //! transport any more
+   std::atomic<bool> mTailCallbackStarted{ false };
+   //! The callback found all tails faded away
+   std::atomic<bool> mTailsSilent{ false };
+   unsigned mTailChannels{ 0 };
+   //! Escape: no ringing out
+   std::atomic<bool> mKillTails{ false };
+   //! Main thread: the stream kept for tails after the transport stopped
+   PaStream *mTailStream{ nullptr };
    // Temporary buffers, each as large as the playback buffers
    std::vector<SampleBuffer> mScratchBuffers;
    std::vector<float *> mScratchPointers; //!< pointing into mScratchBuffers
@@ -509,12 +541,18 @@ public:
     * by the specified amount from where it is now */
    void SeekStream(double seconds) { mSeek = seconds; }
 
-   /** \brief Audacity-DAW: stop reading audio here, but let effects ring out
-    * (the stream ends by itself when they have faded)
+   /** \brief Audacity-DAW: stop reading audio, but let effect tails (reverb,
+    * echo) ring out. The transport ends by itself a moment later; the
+    * tails go on sounding after the stream was stopped.
     * @return false if that is not possible now; then stop as usual */
    bool RequestTailStop();
-   //! Audacity-DAW: whether effects are ringing out after a stop request
+   //! Audacity-DAW: a stop with ringing tails is under way
    bool IsTailStopping() const;
+   //! Audacity-DAW: stop tails at once and release the device they use
+   void CloseTailStream() override;
+   //! Audacity-DAW: call periodically from the main thread; releases the
+   //! device when the tails have faded
+   void ServiceTails();
 
    using PostRecordingAction = std::function<void()>;
 

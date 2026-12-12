@@ -401,6 +401,8 @@ void DeviceManager::Rescan()
       // but otherwise Rescan() should not be available to the user.
       auto gAudioIO = AudioIOBase::Get();
       if (gAudioIO) {
+         // Audacity-DAW: no stream may stay open across the restart
+         gAudioIO->CloseTailStream();
          if (gAudioIO->IsMonitoring())
          {
             using namespace std::chrono;

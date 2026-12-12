@@ -11,13 +11,16 @@
 
 PlayableSequence::~PlayableSequence() = default;
 
+PlayableTail::~PlayableTail() = default;
+
 bool PlayableSequence::HasEffectTails() const
 {
    return false;
 }
 
-void PlayableSequence::SetInputEnd(std::optional<double>) const
+std::unique_ptr<PlayableTail> PlayableSequence::CreateTail(double) const
 {
+   return nullptr;
 }
 
 RecordableSequence::~RecordableSequence() = default;

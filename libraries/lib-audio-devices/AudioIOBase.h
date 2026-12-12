@@ -273,6 +273,10 @@ public:
 
    virtual void StopStream() = 0;
 
+   //! Audacity-DAW: stop effect tails that still ring after playback stopped,
+   //! and release the audio device they use. Default: nothing to do
+   virtual void CloseTailStream();
+
    /** \brief  Returns true if audio i/o is busy starting, stopping, playing,
     * or recording.
     *
@@ -325,6 +329,9 @@ protected:
    double              mRate;
 
    PaStream           *mPortStreamV19;
+   //! Audacity-DAW: the transport has ended; the stream only carries the
+   //! last effect tails until StopStream() hands it over to them
+   std::atomic<bool>   mTransportEnded{ false };
 
    std::weak_ptr<Meter> mInputMeter{};
    std::weak_ptr<Meter> mOutputMeter{};

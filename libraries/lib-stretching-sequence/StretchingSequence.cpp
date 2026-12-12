@@ -14,7 +14,6 @@
 #include "ClipEffects.h"
 #include "PrismaTimeAndPitch.h"
 
-#include <algorithm>
 #include <cassert>
 
 namespace
@@ -44,11 +43,6 @@ void StretchingSequence::ResetCursor(double t, PlaybackDirection direction)
    mActiveAudioSegmentIt = mAudioSegments.begin();
    mPlaybackDirection = direction;
    mExpectedStart = TimeToLongSamples(t);
-   // Audacity-DAW: restarting where the input ends (playback was stopped):
-   // effects of clips that ended a moment ago are still ringing
-   if (mInputEnd && direction == PlaybackDirection::forward &&
-       *mExpectedStart >= *mInputEnd)
-      mTails = mAudioSegmentFactory->CreateTailsBefore(t);
 }
 
 bool StretchingSequence::GetNext(
@@ -58,19 +52,7 @@ bool StretchingSequence::GetNext(
       ResetCursor(0., PlaybackDirection::forward);
    auto numProcessedSamples = 0u;
    std::vector<std::pair<std::unique_ptr<AudioSegmentTail>, size_t>> newTails;
-   // Audacity-DAW: once the input has ended, only effect tails sound
-   size_t numInputSamples = numSamples;
-   bool inputEnds = false;
-   if (mInputEnd && mPlaybackDirection == PlaybackDirection::forward)
-   {
-      const auto start = *mExpectedStart;
-      if (start >= *mInputEnd)
-         numInputSamples = 0;
-      else if (start + numSamples >= *mInputEnd)
-         numInputSamples = (*mInputEnd - start).as_size_t();
-      inputEnds = start + numSamples >= *mInputEnd;
-   }
-   while (numProcessedSamples < numInputSamples &&
+   while (numProcessedSamples < numSamples &&
           mActiveAudioSegmentIt != mAudioSegments.end())
    {
       const auto& segment = *mActiveAudioSegmentIt;
@@ -81,7 +63,7 @@ bool StretchingSequence::GetNext(
          offsetBuffers, buffers, mSequence.NChannels(), numProcessedSamples);
       numProcessedSamples += segment->GetFloats(
          offsetBuffers,
-         numInputSamples - numProcessedSamples); // No need to reverse, we feed the
+         numSamples - numProcessedSamples); // No need to reverse, we feed the
                                             // time-stretching algorithm with
                                             // reversed samples already.
       if (segment->Empty())
@@ -91,13 +73,6 @@ bool StretchingSequence::GetNext(
             newTails.emplace_back(std::move(tail), numProcessedSamples);
          ++mActiveAudioSegmentIt;
       }
-   }
-   if (inputEnds && mActiveAudioSegmentIt != mAudioSegments.end())
-   {
-      // Audacity-DAW: the clip sounding at the input end rings out
-      if (auto tail = (*mActiveAudioSegmentIt)->Cut())
-         newTails.emplace_back(std::move(tail), numProcessedSamples);
-      mActiveAudioSegmentIt = mAudioSegments.end();
    }
    const auto remaining = numSamples - numProcessedSamples;
    if (remaining > 0u)
@@ -177,10 +152,6 @@ double StretchingSequence::GetStartTime() const
 
 double StretchingSequence::GetEndTime() const
 {
-   // Audacity-DAW: tails may sound beyond the end
-   if (mInputEnd)
-      return std::max(mSequence.GetEndTime(),
-         mInputEnd->as_double() / mSequence.GetRate() + 60.0);
    return mSequence.GetEndTime();
 }
 
@@ -189,12 +160,40 @@ bool StretchingSequence::HasEffectTails() const
    return mAudioSegmentFactory->HasClipEffects();
 }
 
-void StretchingSequence::SetInputEnd(std::optional<double> t) const
+namespace
 {
-   if (t)
-      mInputEnd = TimeToLongSamples(*t);
-   else
-      mInputEnd.reset();
+//! Audacity-DAW: the clip effect tails of a sequence
+struct SequenceTail final : PlayableTail
+{
+   std::vector<std::unique_ptr<AudioSegmentTail>> tails;
+   bool MixInto(float* const* buffers, size_t numSamples) override
+   {
+      for (auto it = tails.begin(); it != tails.end();)
+         if ((*it)->MixInto(buffers, numSamples))
+            ++it;
+         else
+            it = tails.erase(it);
+      return !tails.empty();
+   }
+};
+} // namespace
+
+std::unique_ptr<PlayableTail> StretchingSequence::CreateTail(double t) const
+{
+   if (!HasEffectTails())
+      return nullptr;
+   auto result = std::make_unique<SequenceTail>();
+   // Clips that ended a moment ago
+   result->tails = mAudioSegmentFactory->CreateTailsBefore(t);
+   // The clip sounding at t
+   auto segments = mAudioSegmentFactory->CreateAudioSegmentSequence(
+      t, PlaybackDirection::forward);
+   if (!segments.empty())
+      if (auto tail = segments.front()->Cut())
+         result->tails.push_back(std::move(tail));
+   if (result->tails.empty())
+      return nullptr;
+   return result;
 }
 
 double StretchingSequence::GetRate() const

@@ -160,14 +160,23 @@ bool TransportUtilities::DoStopPlaying(const CommandContext &context,
    auto &toolbar = ControlToolBar::Get(project);
    auto token = ProjectAudioIO::Get(project).GetAudioIOToken();
 
+   // Audacity-DAW: playback of this project has just ended and effect tails
+   // ring out; finish stopping, and let the caller start playing anew
+   if (token > 0 && gAudioIO->IsAudioTokenActive(token) &&
+       !gAudioIO->IsStreamActive(token) &&
+       AudioIO::Get()->IsTailStopping()) {
+      projectAudioManager.Stop();
+      return false;
+   }
+
    //If this project is playing, stop playing, make sure everything is unpaused.
    if (gAudioIO->IsStreamActive(token)) {
       if (letRingOut) {
          // Audacity-DAW
          auto audioIO = AudioIO::Get();
          if (audioIO->IsTailStopping()) {
-            // Pressed again while effects ring out: stop at once and
-            // let the caller start playing anew
+            // Pressed again while the stop is under way: stop (the tails
+            // ring on) and let the caller start playing anew
             projectAudioManager.Stop();
             return false;
          }

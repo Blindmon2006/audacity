@@ -345,13 +345,17 @@ bool AudioIOBase::IsStreamActive() const
 {
    bool isActive = false;
    // JKC: Not reporting any Pa error, but that looks OK.
-   if( mPortStreamV19 )
+   if( mPortStreamV19 && !mTransportEnded.load(std::memory_order_acquire) )
       isActive = (Pa_IsStreamActive( mPortStreamV19 ) > 0);
 
    isActive = isActive ||
       std::any_of(mAudioIOExt.begin(), mAudioIOExt.end(),
          [](auto &pExt){ return pExt && pExt->IsOtherStreamActive(); });
    return isActive;
+}
+
+void AudioIOBase::CloseTailStream()
+{
 }
 
 bool AudioIOBase::IsStreamActive(int token) const

@@ -159,6 +159,72 @@ struct AudioIoCallback::TransportState {
    std::optional<RealtimeEffects::InitializationScope> mpRealtimeInitialization;
 };
 
+namespace {
+//! Seconds between a stop request and the switch to the tails: time for the
+//! exchange thread to compute them
+constexpr double TailSwitchDelay = 0.06;
+//! Seconds before the end at which the tail for the end is computed
+constexpr double EndTailLead = 2.0;
+//! Frames of the cross-fade from the transport to the tails
+constexpr unsigned long TailCrossfade = 256;
+}
+
+struct AudioIoCallback::TailBus
+{
+   struct Entry {
+      std::unique_ptr<PlayableTail> tail;
+      size_t nChannels{};
+      //! For each output channel: source channel or -1, and its volume
+      std::vector<int> source;
+      std::vector<float> volume;
+      bool alive{ true };
+   };
+   std::vector<Entry> entries;
+   //! For a stop: where the transport ends and the tails take over
+   std::optional<double> switchTime;
+   double rate{};
+   unsigned numOut{};
+   std::vector<std::vector<float>> scratch;
+   std::vector<float*> pointers;
+
+   //! Adds `frames` frames (interleaved, numOut channels) to out, each frame
+   //! scaled by volume and weights[i] if given. Also used to skip (out null)
+   //! @return whether anything still sounds
+   bool Mix(float *out, unsigned long frames, const float *weights,
+      float gain)
+   {
+      bool any = false;
+      for (auto &entry : entries) {
+         if (!entry.alive)
+            continue;
+         if (scratch.size() < entry.nChannels)
+            scratch.resize(entry.nChannels);
+         pointers.resize(entry.nChannels);
+         for (size_t c = 0; c < entry.nChannels; ++c) {
+            if (scratch[c].size() < frames)
+               scratch[c].resize(frames);
+            std::fill_n(scratch[c].data(), frames, 0.0f);
+            pointers[c] = scratch[c].data();
+         }
+         entry.alive = entry.tail->MixInto(pointers.data(), frames);
+         any = any || entry.alive;
+         if (!out)
+            continue;
+         for (unsigned n = 0; n < numOut && n < entry.source.size(); ++n) {
+            const auto src = entry.source[n];
+            if (src < 0)
+               continue;
+            const float g = gain * entry.volume[n];
+            const float *const in = scratch[src].data();
+            for (unsigned long i = 0; i < frames; ++i)
+               out[i * numOut + n] +=
+                  (weights ? weights[i] : 1.0f) * g * in[i];
+         }
+      }
+      return any;
+   }
+};
+
 // static
 int AudioIoCallback::mNextStreamToken = 0;
 double AudioIoCallback::mCachedBestRateOut;
@@ -331,6 +397,9 @@ AudioIO::~AudioIO()
       mPortMixer = NULL;
    }
 #endif
+
+   // Audacity-DAW
+   CloseTailStream();
 
    // FIXME: ? TRAP_ERR.  Pa_Terminate probably OK if err without reporting.
    Pa_Terminate();
@@ -779,6 +848,9 @@ void AudioIO::StartMonitoring( const AudioIOStartStreamOptions &options )
    if ( mPortStreamV19 || mStreamToken )
       return;
 
+   // Audacity-DAW: the device can't be shared with ringing tails
+   CloseTailStream();
+
    bool success;
    auto captureFormat = QualitySettings::SampleFormatChoice();
    auto captureChannels = AudioIORecordChannels.Read();
@@ -855,6 +927,32 @@ int AudioIO::StartStream(const TransportSequences &sequences,
    mStreamToken--;
    if (mStreamToken != -1)
       return 0;
+
+   // Audacity-DAW: tails of a previous stop that still ring go on in the new
+   // stream (unless recording)
+   std::vector<std::unique_ptr<TailBus>> carriedTails;
+   if (mTailStream) {
+      if (!Pa_IsStreamStopped(mTailStream))
+         Pa_AbortStream(mTailStream);
+      Pa_CloseStream(mTailStream);
+      mTailStream = nullptr;
+      if (sequences.captureSequences.empty() && !mTailsSilent.load())
+         carriedTails = std::move(mActiveTails);
+   }
+   FreeTails();
+   mTransportEnded.store(false);
+   mKillTails.store(false);
+   mTailStopScheduled.store(false);
+   mTailStopRequested.store(false);
+   mEndTailComputed = false;
+   mTailsAllowed = sequences.captureSequences.empty() &&
+      sequences.otherPlayableSequences.empty() &&
+      !options.variableSpeed && !options.playbackStreamPrimer && t1 > t0 &&
+      std::any_of(sequences.playbackSequences.begin(),
+         sequences.playbackSequences.end(), [](const auto &pSequence){
+            return pSequence && pSequence->HasEffectTails(); });
+   mTailLooping = options.loopEnabled;
+   mTailEndTime = t1;
 
    // TODO: we don't really need to close and reopen stream if the
    // format matches; however it's kind of tricky to keep it open...
@@ -939,30 +1037,8 @@ int AudioIO::StartStream(const TransportSequences &sequences,
    mResample.clear();
    mPlaybackSchedule.mTimeQueue.Clear();
 
-   // Audacity-DAW: let effect tails (reverb, echo) ring out after the end;
-   // the stream then ends when they have faded
-   constexpr double tailAllowance = 10.0;
-   mTailEnabled = mCaptureSequences.empty() &&
-      sequences.otherPlayableSequences.empty() &&
-      !options.loopEnabled && !options.variableSpeed && t1 > t0 &&
-      std::any_of(mPlaybackSequences.begin(), mPlaybackSequences.end(),
-         [](const auto &pSequence){
-            return pSequence && pSequence->HasEffectTails(); });
-   mTailFrom.store(t1);
-   mTailStopRequested.store(false);
-   mTailStopping.store(false);
-   mTailFinished.store(false);
-   mTailQuietFrames = 0;
-   for (const auto &pSequence : mPlaybackSequences)
-      if (pSequence)
-         pSequence->SetInputEnd(
-            mTailEnabled ? std::optional<double>{ t1 } : std::nullopt);
-   if (mTailEnabled)
-      mixerLimit = std::max(mixerLimit, t1 + tailAllowance);
-
    mPlaybackSchedule.Init(
-      t0, mTailEnabled ? t1 + tailAllowance : t1, options,
-      mCaptureSequences.empty() ? nullptr : &mRecordingSchedule );
+      t0, t1, options, mCaptureSequences.empty() ? nullptr : &mRecordingSchedule );
 
    unsigned int playbackChannels = 0;
    size_t numCaptureChannels = 0;
@@ -1011,6 +1087,12 @@ int AudioIO::StartStream(const TransportSequences &sequences,
    mCaptureRate = captureRate;
    successAudio =
       StartPortAudioStream(options, playbackChannels, numCaptureChannels);
+
+   // Audacity-DAW: the carried tails, if they fit the new stream
+   for (auto &bus : carriedTails)
+      if (bus && bus->rate == mRate && bus->numOut == mNumPlaybackChannels)
+         mActiveTails.push_back(std::move(bus));
+   carriedTails.clear();
 
    // The final rate is known now, and the stream is not yet running
    if (mMetronome) {
@@ -1477,6 +1559,20 @@ void AudioIO::StopStream()
    if( mPortStreamV19 == NULL )
       return;
 
+   // Audacity-DAW: the transport ended and only effect tails sound; leave the
+   // stream to them (see TailBus)
+   bool handOverToTails = mTailOnly.load(std::memory_order_acquire) &&
+      !mKillTails.load() && mNumCaptureChannels == 0;
+   if (handOverToTails) {
+      // Wait until the callback that switched to the tails has returned
+      using namespace std::chrono;
+      const auto deadline = steady_clock::now() + 300ms;
+      while (!mTailCallbackStarted.load(std::memory_order_acquire) &&
+             steady_clock::now() < deadline)
+         std::this_thread::sleep_for(1ms);
+      handOverToTails = mTailCallbackStarted.load(std::memory_order_acquire);
+   }
+
    // DV: This code seems to be unnecessary.
    // We do not leave mPortStreamV19 open in stopped
    // state. (Do we?)
@@ -1495,7 +1591,8 @@ void AudioIO::StopStream()
    wxPowerResource::Release(wxPOWER_RESOURCE_SCREEN);
 #endif
 
-   if( mAudioThreadSequenceBufferExchangeLoopRunning
+   if( !handOverToTails &&
+      mAudioThreadSequenceBufferExchangeLoopRunning
       .load(std::memory_order_relaxed) )
    {
       // PortAudio callback can use the information that we are stopping to fade
@@ -1554,7 +1651,12 @@ void AudioIO::StopStream()
    }
   #endif
 
-   if (mPortStreamV19) {
+   if (mPortStreamV19 && handOverToTails) {
+      // Audacity-DAW: the callback goes on, but only for the tails
+      mTailStream = mPortStreamV19;
+      mPortStreamV19 = NULL;
+   }
+   else if (mPortStreamV19) {
       // DV: Pa_CloseStream will close Pa_AbortStream internally,
       // but it doesn't hurt to do it ourselves.
       // PA_AbortStream will silently fail if stream is stopped.
@@ -1564,6 +1666,9 @@ void AudioIO::StopStream()
       Pa_CloseStream( mPortStreamV19 );
 
       mPortStreamV19 = NULL;
+
+      // Audacity-DAW: no callback runs any more
+      FreeTails();
    }
 
 
@@ -1728,6 +1833,12 @@ void AudioIO::StopStream()
 
    // Don't cause a busy wait in the audio thread after stopping scrubbing
    mPlaybackSchedule.ResetMode();
+
+   // Audacity-DAW
+   mTransportEnded.store(false);
+   mTailStopScheduled.store(false);
+   mTailStopRequested.store(false);
+   mTailsAllowed = false;
 }
 
 void AudioIO::SetPaused(bool state, bool publish)
@@ -1860,6 +1971,9 @@ void AudioIO::AudioThread(std::atomic<bool> &finish)
          //
          // This is unlike the case with mAudioThreadShouldCallSequenceBufferExchangeOnce where the
          // store really means that the one-time exchange was done.
+
+         // Audacity-DAW: effect tails for a stop or the end
+         gAudioIO->ServiceTailRequests();
 
          gAudioIO->SequenceBufferExchange();
       }
@@ -2754,12 +2868,6 @@ bool AudioIoCallback::FillOutputBuffers(
       return true;
    }
 
-   // Audacity-DAW
-   if (mTailStopRequested.exchange(false)) {
-      mCallbackReturn = CallbackDoTailStop();
-      return true;
-   }
-
    // Choose a common size to take from all ring buffers
    const auto toGet =
       std::min<size_t>(framesPerBuffer, GetCommonlyReadyPlayback());
@@ -2870,14 +2978,20 @@ bool AudioIoCallback::FillOutputBuffers(
 
    mOldPlaybackVolume = playbackVolume;
 
-   // Audacity-DAW
-   CallbackWatchTail(tempBufs, numPlaybackChannels, mMaxFramesOutput);
-
    // wxASSERT( maxLen == toGet );
 
    mLastPlaybackTimeMillis = ::wxGetUTCTimeMillis();
 
-   AddMetronome(outputFloats, mMaxFramesOutput, numPlaybackChannels);
+   // Audacity-DAW: effect tails; the transport may end within this buffer
+   const auto transportFrames = CallbackMixTails(outputFloats,
+      framesPerBuffer, numPlaybackChannels, playbackVolume);
+   if (mTailOnly.load(std::memory_order_relaxed))
+      // Keep the stream running for the tails
+      mCallbackReturn = paContinue;
+
+   AddMetronome(outputFloats,
+      std::min<unsigned long>(mMaxFramesOutput, transportFrames),
+      numPlaybackChannels);
 
    ClampBuffer( outputFloats, framesPerBuffer*numPlaybackChannels );
    if (outputMeterFloats != outputFloats)
@@ -2891,9 +3005,7 @@ void AudioIoCallback::AddMetronome(
 {
    if (!mMetronome || !outputFloats || frames == 0 || numChannels == 0)
       return;
-   if (IsPaused() || mForceFadeOut.load(std::memory_order_relaxed) ||
-       (mTailEnabled &&
-        mPlaybackSchedule.GetSequenceTime() >= mTailFrom.load())) {
+   if (IsPaused() || mForceFadeOut.load(std::memory_order_relaxed)) {
       mMetronomeClick = nullptr;
       return;
    }
@@ -3254,6 +3366,10 @@ int AudioIoCallback::AudioCallback(
    const PaStreamCallbackTimeInfo *timeInfo,
    const PaStreamCallbackFlags statusFlags, void * WXUNUSED(userData) )
 {
+   // Audacity-DAW: the transport has ended; only effect tails sound
+   if (mTailOnly.load(std::memory_order_acquire))
+      return TailOnlyCallback(outputBuffer, framesPerBuffer);
+
    // Poll sequences for change of state.
    // (User might click mute and solo buttons.)
    mbHasSoloSequences = CountSoloingSequences() > 0 ;
@@ -3420,108 +3536,13 @@ int AudioIoCallback::CallbackDoSeek()
    return paContinue;
 }
 
-int AudioIoCallback::CallbackDoTailStop()
-{
-   // Audacity-DAW: like a seek to the current position, after which only the
-   // effects ring out
-   constexpr double tailAllowance = 10.0;
-   const int token = mStreamToken;
-   wxMutexLocker locker(mSuspendAudioThread);
-   if (token != mStreamToken)
-      // This stream got destroyed while we waited for it
-      return paAbort;
-
-   mAudioThreadSequenceBufferExchangeLoopRunning
-      .store(false, std::memory_order_relaxed);
-   while( mAudioThreadSequenceBufferExchangeLoopActive
-      .load(std::memory_order_relaxed ) )
-   {
-      using namespace std::chrono;
-      std::this_thread::sleep_for(50ms);
-   }
-
-   const auto time = mPlaybackSchedule.GetSequenceTime();
-   for (const auto &pSequence : mPlaybackSequences)
-      if (pSequence)
-         pSequence->SetInputEnd(time);
-   mTailFrom.store(time);
-   mTailQuietFrames = 0;
-   mTailFinished.store(false);
-   mTailStopping.store(true);
-
-   mPlaybackSchedule.mT1 = time + tailAllowance;
-   mPlaybackSchedule.mWarpedLength =
-      mPlaybackSchedule.RealDuration(mPlaybackSchedule.mT1);
-   mPlaybackSchedule.RealTimeInit(time);
-   mPlaybackSchedule.SetSequenceTime(time);
-
-   // Restart the mixers here: the sequences compute the state of the effects
-   // anew, with a pre-roll
-   for (auto &mixer : mPlaybackMixers)
-      mixer->SetTimesAndSpeed(time, time + tailAllowance, 1.0, true);
-   for (auto &buffer : mPlaybackBuffers) {
-      const auto toDiscard = buffer->AvailForGet();
-      const auto discarded = buffer->Discard( toDiscard );
-      wxUnusedVar(discarded);
-   }
-
-   mPlaybackSchedule.mTimeQueue.Prime(time);
-   mMetronomeFrames = 0;
-
-   // Reload the ring buffers
-   ProcessOnceAndWait();
-
-   mAudioThreadSequenceBufferExchangeLoopRunning
-      .store(true, std::memory_order_relaxed);
-
-   return paContinue;
-}
-
-void AudioIoCallback::CallbackWatchTail(
-   float *const *buffers, unsigned numChannels, unsigned long frames)
-{
-   // Audacity-DAW: once only tails sound, end when they have faded
-   if (!mTailEnabled || mTailFinished.load() || frames == 0)
-      return;
-   if (mPlaybackSchedule.GetSequenceTime() < mTailFrom.load()) {
-      mTailQuietFrames = 0;
-      return;
-   }
-   float peak = 0;
-   for (unsigned c = 0; c < numChannels; ++c)
-      for (unsigned long i = 0; i < frames; ++i)
-         peak = std::max(peak, std::abs(buffers[c][i]));
-   mTailQuietFrames = peak < 1e-4f ? mTailQuietFrames + frames : 0;
-   if (mTailQuietFrames >= 0.3 * mRate)
-      mTailFinished.store(true);
-}
-
-bool AudioIO::RequestTailStop()
-{
-   if (!mTailEnabled || mTailStopping.load() || mTailStopRequested.load() ||
-       IsPaused() || !IsStreamActive())
-      return false;
-   // Already past the end of the input: the tails ring out anyway
-   if (GetStreamTime() >= mTailFrom.load())
-      return false;
-   mTailStopRequested.store(true);
-   return true;
-}
-
-bool AudioIO::IsTailStopping() const
-{
-   // Also true when playback reached its end and only the effects still sound
-   return mTailEnabled && (mTailStopRequested.load() || mTailStopping.load() ||
-      mPlaybackSchedule.GetSequenceTime() >= mTailFrom.load());
-}
-
 void AudioIoCallback::CallbackCheckCompletion(
    int &callbackReturn, unsigned long len)
 {
    if (IsPaused())
       return;
 
-   bool done = mTailFinished.load() ||
+   bool done =
       mPlaybackSchedule.GetPolicy().Done(mPlaybackSchedule, len);
    if (!done)
       return;
@@ -3529,6 +3550,233 @@ void AudioIoCallback::CallbackCheckCompletion(
    for( auto &ext : Extensions() )
       ext.SignalOtherCompletion();
    callbackReturn = paComplete;
+}
+
+
+////////////////////////////////////////////////////////////////////////////
+// Audacity-DAW: effect tails
+//
+// When playback stops (or reaches its end), clip effects such as reverb and
+// echo ring out like on a separate bus: the tails are computed afresh for the
+// stop time on the exchange thread, from the input up to that time, with
+// their own effect instances. The callback then cross-fades from the
+// transport to them at exactly that time, and the transport ends. The stream
+// itself is handed over to the tails, so that editing is possible at once
+// while they fade.
+////////////////////////////////////////////////////////////////////////////
+
+void AudioIoCallback::FreeTails()
+{
+   delete mTailHandoff.exchange(nullptr);
+   mPendingStopTail.reset();
+   mActiveTails.clear();
+   mTailOnly.store(false);
+   mTailCallbackStarted.store(false);
+   mTailsSilent.store(false);
+}
+
+void AudioIoCallback::ServiceTailRequests()
+{
+   // Exchange thread
+   if (!mTailsAllowed || mTailOnly.load())
+      return;
+   std::optional<double> time;
+   if (mTailStopRequested.exchange(false))
+      time = mTailStopTime.load();
+   else if (!mEndTailComputed && !mTailLooping &&
+      mPlaybackSchedule.GetSequenceTime() >= mTailEndTime - EndTailLead) {
+      mEndTailComputed = true;
+      time = mTailEndTime;
+   }
+   if (!time)
+      return;
+
+   auto bus = std::make_unique<TailBus>();
+   bus->switchTime = *time;
+   bus->rate = mRate;
+   bus->numOut = mNumPlaybackChannels;
+   for (const auto &pSequence : mPlaybackSequences) {
+      if (!pSequence || pSequence->GetRate() != mRate ||
+          SequenceShouldBeSilent(*pSequence))
+         continue;
+      auto tail = pSequence->CreateTail(*time);
+      if (!tail)
+         continue;
+      TailBus::Entry entry;
+      entry.tail = std::move(tail);
+      entry.nChannels = pSequence->NChannels();
+      for (unsigned n = 0; n < bus->numOut; ++n) {
+         // As in ProcessPlaybackSlices: mono goes to every output channel
+         entry.source.push_back(entry.nChannels == 1 ? 0
+            : n < entry.nChannels ? static_cast<int>(n) : -1);
+         entry.volume.push_back(pSequence->GetChannelVolume(n));
+      }
+      bus->entries.push_back(std::move(entry));
+   }
+   // At the end without anything to ring out, the transport just ends;
+   // a stop must switch anyway
+   if (bus->entries.empty() && *time == mTailEndTime &&
+       !mTailStopScheduled.load())
+      return;
+   delete mTailHandoff.exchange(bus.release());
+}
+
+unsigned long AudioIoCallback::CallbackMixTails(float *outputFloats,
+   unsigned long frames, unsigned numChannels, float volume)
+{
+   if (!outputFloats || frames == 0)
+      return frames;
+   if (auto pBus = mTailHandoff.exchange(nullptr)) {
+      std::unique_ptr<TailBus> bus{ pBus };
+      if (bus->switchTime)
+         mPendingStopTail = std::move(bus);
+      else
+         mActiveTails.push_back(std::move(bus));
+   }
+
+   // Tails that ring already (from a previous stop)
+   for (auto &bus : mActiveTails)
+      if (bus->numOut == numChannels)
+         bus->Mix(outputFloats, frames, nullptr, volume);
+
+   if (!mPendingStopTail || mTailOnly.load())
+      return frames;
+
+   // Time of the first frame of this buffer, as for the metronome
+   const double tStart = mPlaybackSchedule.GetSequenceTime() +
+      (mMetronomeFrames % TimeQueueGrainSize) / mRate;
+   const double switchTime = *mPendingStopTail->switchTime;
+   long long switchFrame =
+      std::llround((switchTime - tStart) * mRate);
+   // Looping play jumped back before reaching the stop: stop now
+   if (switchTime - tStart > 1.0)
+      switchFrame = 0;
+   if (switchFrame >= static_cast<long long>(frames))
+      return frames;
+
+   auto &bus = *mPendingStopTail;
+   if (bus.numOut != numChannels) {
+      // Should not happen; just end the transport
+      mPendingStopTail.reset();
+      switchFrame = std::max(0LL, switchFrame);
+   }
+   else {
+      if (switchFrame < 0) {
+         // The tail came late: bring it to the present (but don't spend too
+         // much time here)
+         auto toSkip = static_cast<unsigned long>(
+            std::min<long long>(-switchFrame, std::llround(0.5 * mRate)));
+         while (toSkip > 0) {
+            const auto n = std::min(toSkip, frames);
+            bus.Mix(nullptr, n, nullptr, volume);
+            toSkip -= n;
+         }
+         switchFrame = 0;
+      }
+   }
+   const auto start = static_cast<unsigned long>(switchFrame);
+   const auto length = frames - start;
+   const auto fade = std::max(1UL, std::min(TailCrossfade, length));
+   const auto weights = stackAllocate(float, length);
+   for (unsigned long i = 0; i < length; ++i)
+      weights[i] = std::min(1.0f, static_cast<float>(i + 1) / fade);
+   // Fade out the transport...
+   for (unsigned long i = 0; i < length; ++i)
+      for (unsigned n = 0; n < numChannels; ++n)
+         outputFloats[(start + i) * numChannels + n] *= 1.0f - weights[i];
+   // ... and fade in the tails
+   if (mPendingStopTail) {
+      bus.Mix(outputFloats + start * numChannels, length, weights, volume);
+      mActiveTails.push_back(std::move(mPendingStopTail));
+   }
+   mTailChannels = numChannels;
+   // From the next callback on, only the tails sound
+   mTailOnly.store(true, std::memory_order_release);
+   return start;
+}
+
+int AudioIoCallback::TailOnlyCallback(
+   float *outputBuffer, unsigned long frames)
+{
+   if (!mTailCallbackStarted.exchange(true, std::memory_order_acq_rel))
+      // No callback touches the transport any more. Now IsStreamActive() is
+      // false, and the main thread will call StopStream(), which leaves the
+      // stream to the tails
+      mTransportEnded.store(true, std::memory_order_release);
+   if (!outputBuffer || mTailChannels == 0)
+      return paContinue;
+   std::fill_n(outputBuffer, frames * mTailChannels, 0.0f);
+   const auto volume = ExpGain(GetMixerOutputVol());
+   bool any = false;
+   for (auto &bus : mActiveTails)
+      if (bus->numOut == mTailChannels)
+         any = bus->Mix(outputBuffer, frames, nullptr, volume) || any;
+   if (!any)
+      mTailsSilent.store(true);
+   ClampBuffer(outputBuffer, frames * mTailChannels);
+   return paContinue;
+}
+
+bool AudioIO::RequestTailStop()
+{
+   // Main thread
+   if (!mTailsAllowed || mTailStopScheduled.load() || mTailOnly.load() ||
+       IsPaused() || !IsStreamActive() || mNumCaptureChannels > 0)
+      return false;
+   const double time =
+      mPlaybackSchedule.GetSequenceTime() + TailSwitchDelay;
+   if (mTailLooping) {
+      // Too near the end of the loop
+      if (time + 0.1 >= mPlaybackSchedule.mT1)
+         return false;
+   }
+   else if (time >= mTailEndTime)
+      // The end comes anyway, with its tails
+      return true;
+   mTailStopTime.store(time);
+   mTailStopRequestedAt = std::chrono::steady_clock::now();
+   mTailStopScheduled.store(true);
+   mTailStopRequested.store(true);
+   return true;
+}
+
+bool AudioIO::IsTailStopping() const
+{
+   return mStreamToken > 0 && (mTailStopScheduled.load() || mTailOnly.load());
+}
+
+void AudioIO::CloseTailStream()
+{
+   // Main thread
+   mKillTails.store(true);
+   if (mTailStream) {
+      if (!Pa_IsStreamStopped(mTailStream))
+         Pa_AbortStream(mTailStream);
+      Pa_CloseStream(mTailStream);
+      mTailStream = nullptr;
+   }
+   if (!mPortStreamV19)
+      // No callback can run now
+      FreeTails();
+}
+
+void AudioIO::ServiceTails()
+{
+   // Main thread
+   if (mTailStream && mTailsSilent.load()) {
+      Pa_AbortStream(mTailStream);
+      Pa_CloseStream(mTailStream);
+      mTailStream = nullptr;
+      if (!mPortStreamV19)
+         FreeTails();
+   }
+   // Safety: a stop with tails that does not come about
+   if (mTailStopScheduled.load() && !mTailOnly.load() && mStreamToken > 0 &&
+       std::chrono::steady_clock::now() - mTailStopRequestedAt >
+          std::chrono::seconds(1)) {
+      mKillTails.store(true);
+      mTransportEnded.store(true);
+   }
 }
 
 auto AudioIoCallback::AudioIOExtIterator::operator *() const -> AudioIOExt &

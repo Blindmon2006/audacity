@@ -56,7 +56,7 @@ public:
    const ChannelGroup *FindChannelGroup() const override;
    bool GetSolo() const override;
    bool HasEffectTails() const override;
-   void SetInputEnd(std::optional<double> t) const override;
+   std::unique_ptr<PlayableTail> CreateTail(double t) const override;
    bool GetMute() const override;
 
    // AudioGraph::Channel
@@ -81,8 +81,6 @@ private:
    AudioSegments::const_iterator mActiveAudioSegmentIt = mAudioSegments.end();
    //! Audacity-DAW: sound of clip effects that rings on after their clip
    std::vector<std::unique_ptr<AudioSegmentTail>> mTails;
-   //! Audacity-DAW: when set, input stops at this sample (see SetInputEnd)
-   mutable std::optional<sampleCount> mInputEnd;
    std::optional<sampleCount> mExpectedStart;
    PlaybackDirection mPlaybackDirection = PlaybackDirection::forward;
 };

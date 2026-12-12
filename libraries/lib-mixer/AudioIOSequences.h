@@ -13,8 +13,17 @@
 #define __AUDACITY_AUDIO_IO_SEQUENCES__
 
 #include "WideSampleSequence.h"
-#include <optional>
+#include <memory>
 class ChannelGroup;
+
+//! Audacity-DAW: sound that rings on after the input of a sequence stopped
+//! (reverb, echo...). Has the channels of its sequence.
+struct MIXER_API PlayableTail {
+   virtual ~PlayableTail();
+   //! Adds the next `numSamples` samples to each channel buffer
+   //! @return false when it has faded away
+   virtual bool MixInto(float *const *buffers, size_t numSamples) = 0;
+};
 
 /*!
  Extends the interface for random access into a sample stream with tests for
@@ -33,11 +42,11 @@ struct MIXER_API PlayableSequence : WideSampleSequence {
    virtual bool GetMute() const = 0;
 
    //! Audacity-DAW: whether effects of this sequence may sound on after its
-   //! input ends (reverb, echo...). Default: no
+   //! input stops (reverb, echo...). Default: no
    virtual bool HasEffectTails() const;
-   //! Audacity-DAW: from time `t` on only the effects ring out; no new audio
-   //! is read. nullopt: play normally. Default: does nothing
-   virtual void SetInputEnd(std::optional<double> t) const;
+   /*! Audacity-DAW: what still sounds from time `t` on, if no input after `t`
+    is read; independent of any playback position. Default: nothing */
+   virtual std::unique_ptr<PlayableTail> CreateTail(double t) const;
 };
 
 using ConstPlayableSequences =
