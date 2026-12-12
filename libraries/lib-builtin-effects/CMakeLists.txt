@@ -5,8 +5,6 @@ Library of built-in effects. Implement the UI-agnostic APIs of lib-effects.
 set( SOURCES
    PitchShiftEngines.cpp
    PitchShiftEngines.h
-   PrismaPitchShifter.cpp
-   PrismaPitchShifter.h
    SpeechPitchShifter.cpp
    SpeechPitchShifter.h
    RubberBandBuild.cpp

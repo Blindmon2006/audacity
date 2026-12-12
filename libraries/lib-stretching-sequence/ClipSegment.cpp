@@ -11,7 +11,7 @@
 #include "ClipSegment.h"
 #include "ClipInterface.h"
 #include "SampleFormat.h"
-#include "StaffPadTimeAndPitch.h"
+#include "PrismaTimeAndPitch.h"
 #include <cassert>
 #include <cmath>
 #include <functional>
@@ -47,7 +47,7 @@ ClipSegment::ClipSegment(
     , mPreserveFormants { clip.GetPitchAndSpeedPreset() ==
                           PitchAndSpeedPreset::OptimizeForVoice }
     , mCentShift { clip.GetCentShift() }
-    , mStretcher { std::make_unique<StaffPadTimeAndPitch>(
+    , mStretcher { std::make_unique<PrismaTimeAndPitch>(
          clip.GetRate(), clip.NChannels(), mSource,
          GetStretchingParameters(clip)) }
     , mOnSemitoneShiftChangeSubscription { clip.SubscribeToCentShiftChange(

@@ -103,7 +103,7 @@ protected:
       &ChangePitchBase::mUseSBSMS, L"SBSMS", false, false, true, 1
    };
    static constexpr EffectParameter Engine {
-      &ChangePitchBase::mEngine, L"Engine", 0, 0, 4, 1
+      &ChangePitchBase::mEngine, L"Engine", 4, 0, 4, 1
    };
    static constexpr EffectParameter FormantMode {
       &ChangePitchBase::mFormantMode, L"FormantMode", 0, 0, 3, 1

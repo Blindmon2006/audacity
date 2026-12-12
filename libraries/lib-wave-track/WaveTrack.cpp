@@ -49,7 +49,7 @@ from the project that will own the track.
 #include "ClipTimeAndPitchSource.h"
 #include "Envelope.h"
 #include "Sequence.h"
-#include "StaffPadTimeAndPitch.h"
+#include "PrismaTimeAndPitch.h"
 
 #include "TempoChange.h"
 #include "Project.h"
@@ -119,7 +119,7 @@ WaveTrack::IntervalHolder GetRenderedCopy(
    params.pitchRatio = std::pow(2., interval.GetCentShift() / 1200.);
    params.preserveFormants =
       interval.GetPitchAndSpeedPreset() == PitchAndSpeedPreset::OptimizeForVoice;
-   StaffPadTimeAndPitch stretcher { interval.GetRate(), numChannels,
+   PrismaTimeAndPitch stretcher { interval.GetRate(), numChannels,
                                     stretcherSource, std::move(params) };
 
    // Post-rendering sample counts, i.e., stretched units

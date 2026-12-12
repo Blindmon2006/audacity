@@ -208,19 +208,18 @@ std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
          {
             using PitchShiftEngines::Engine;
             TranslatableStrings engines{
+               /* i18n-hint: name of the pitch shifting method that was
+                  developed for this version of Audacity; "Prisma" is a name */
+               XO("Prisma (own engine)"),
                /* i18n-hint: name of a pitch shifting method */
-               XO("Rubber Band R3 (recommended)"),
+               XO("Rubber Band R3"),
                /* i18n-hint: name of a pitch shifting method */
                XO("Rubber Band R2 (faster)"),
                /* i18n-hint: name of a pitch shifting method */
                XO("Signalsmith Stretch"),
-               /* i18n-hint: name of the pitch shifting method that was
-                  developed for this version of Audacity; "Prisma" is a name */
-               XO("Prisma (own engine)"),
             };
-            mEngineValues = { int(Engine::RubberBand),
-               int(Engine::RubberBandR2), int(Engine::Signalsmith),
-               int(Engine::Prisma) };
+            mEngineValues = { int(Engine::Prisma), int(Engine::RubberBand),
+               int(Engine::RubberBandR2), int(Engine::Signalsmith) };
 #if USE_SBSMS
             /* i18n-hint: the pitch shifting method Audacity used before */
             engines.push_back(XO("SBSMS (previous method)"));

@@ -29,6 +29,9 @@
 
   Processing keeps the length: output sample i corresponds to input sample i.
 
+  This is the offline version (whole signal known in advance). The real-time
+  version for clips is PrismaTimeAndPitch.
+
 **********************************************************************/
 #pragma once
 
@@ -51,7 +54,7 @@ using ProgressCallback = std::function<bool(double)>;
 //! Processes all channels of one track together, in place.
 //! @pre all channels have the same length
 //! @return false if cancelled or not possible
-bool Process(double sampleRate, std::vector<std::vector<float>> &channels,
+TIME_AND_PITCH_API bool Process(double sampleRate, std::vector<std::vector<float>> &channels,
    const Settings &settings, const ProgressCallback &progress);
 
 }

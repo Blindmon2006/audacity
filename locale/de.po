@@ -21935,6 +21935,10 @@ msgid "Rubber Band R3 (recommended)"
 msgstr "Rubber Band R3 (empfohlen)"
 
 #: src/effects/ChangePitch.cpp
+msgid "Rubber Band R3"
+msgstr "Rubber Band R3"
+
+#: src/effects/ChangePitch.cpp
 msgid "Signalsmith Stretch"
 msgstr "Signalsmith Stretch"
 

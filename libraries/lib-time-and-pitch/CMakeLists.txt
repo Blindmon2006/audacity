@@ -27,6 +27,12 @@ set( SOURCES
    FormantShifterLogger.cpp
    FormantShifterLogger.h
    FormantShifterLoggerInterface.h
+   PrismaDsp.cpp
+   PrismaDsp.h
+   PrismaPitchShifter.cpp
+   PrismaPitchShifter.h
+   PrismaTimeAndPitch.cpp
+   PrismaTimeAndPitch.h
    StaffPadTimeAndPitch.cpp
    StaffPadTimeAndPitch.h
    TimeAndPitchExperimentalSettings.cpp
