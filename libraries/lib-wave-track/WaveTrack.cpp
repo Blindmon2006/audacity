@@ -49,6 +49,7 @@ from the project that will own the track.
 #include "ClipTimeAndPitchSource.h"
 #include "Envelope.h"
 #include "Sequence.h"
+#include "AudioContainer.h"
 #include "PrismaTimeAndPitch.h"
 
 #include "TempoChange.h"
