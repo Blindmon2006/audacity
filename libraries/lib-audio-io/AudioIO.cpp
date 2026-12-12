@@ -60,6 +60,8 @@ time warp info and AudioIOListener and whether the playback is looped.
 *//*******************************************************************/
 #include "AudioIO.h"
 
+#include <limits>
+
 #include "AudioIOExt.h"
 #include "Metronome.h"
 #include "AudioIOListener.h"
@@ -180,8 +182,10 @@ struct AudioIoCallback::TailBus
       bool alive{ true };
    };
    std::vector<Entry> entries;
-   //! For a stop: where the transport ends and the tails take over
+   //! Where the transport ends and the tails take over
    std::optional<double> switchTime;
+   //! For a stop by the user (else for the end of playback)
+   bool isStop{ false };
    double rate{};
    unsigned numOut{};
    std::vector<std::vector<float>> scratch;
@@ -3581,8 +3585,11 @@ void AudioIoCallback::ServiceTailRequests()
    if (!mTailsAllowed || mTailOnly.load())
       return;
    std::optional<double> time;
-   if (mTailStopRequested.exchange(false))
+   bool isStop = false;
+   if (mTailStopRequested.exchange(false)) {
       time = mTailStopTime.load();
+      isStop = true;
+   }
    else if (!mEndTailComputed && !mTailLooping &&
       mPlaybackSchedule.GetSequenceTime() >= mTailEndTime - EndTailLead) {
       mEndTailComputed = true;
@@ -3593,6 +3600,7 @@ void AudioIoCallback::ServiceTailRequests()
 
    auto bus = std::make_unique<TailBus>();
    bus->switchTime = *time;
+   bus->isStop = isStop;
    bus->rate = mRate;
    bus->numOut = mNumPlaybackChannels;
    for (const auto &pSequence : mPlaybackSequences) {
@@ -3615,8 +3623,7 @@ void AudioIoCallback::ServiceTailRequests()
    }
    // At the end without anything to ring out, the transport just ends;
    // a stop must switch anyway
-   if (bus->entries.empty() && *time == mTailEndTime &&
-       !mTailStopScheduled.load())
+   if (bus->entries.empty() && !isStop)
       return;
    delete mTailHandoff.exchange(bus.release());
 }
@@ -3628,8 +3635,10 @@ unsigned long AudioIoCallback::CallbackMixTails(float *outputFloats,
       return frames;
    if (auto pBus = mTailHandoff.exchange(nullptr)) {
       std::unique_ptr<TailBus> bus{ pBus };
-      if (bus->switchTime)
+      if (bus->switchTime) {
          mPendingStopTail = std::move(bus);
+         mPendingTailLastTime = -std::numeric_limits<double>::infinity();
+      }
       else
          mActiveTails.push_back(std::move(bus));
    }
@@ -3648,9 +3657,12 @@ unsigned long AudioIoCallback::CallbackMixTails(float *outputFloats,
    const double switchTime = *mPendingStopTail->switchTime;
    long long switchFrame =
       std::llround((switchTime - tStart) * mRate);
-   // Looping play jumped back before reaching the stop: stop now
-   if (switchTime - tStart > 1.0)
+   // Looping play jumped back before reaching the stop by the user: stop now.
+   // (The end of playback instead stays where it is, even if the user moves
+   // the play position back.)
+   if (mPendingStopTail->isStop && tStart + 0.05 < mPendingTailLastTime)
       switchFrame = 0;
+   mPendingTailLastTime = tStart;
    if (switchFrame >= static_cast<long long>(frames))
       return frames;
 
@@ -3733,6 +3745,8 @@ bool AudioIO::RequestTailStop()
    else if (time >= mTailEndTime)
       // The end comes anyway, with its tails
       return true;
+   // An Escape pressed earlier (e.g. in a dialog) no longer counts
+   mKillTails.store(false);
    mTailStopTime.store(time);
    mTailStopRequestedAt = std::chrono::steady_clock::now();
    mTailStopScheduled.store(true);

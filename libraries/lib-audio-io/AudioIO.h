@@ -316,6 +316,8 @@ public:
    std::atomic<TailBus*> mTailHandoff{ nullptr };
    //! Callback-owned (or while no callback runs, main thread)
    std::unique_ptr<TailBus> mPendingStopTail;
+   //! Callback: time of the previous buffer while a tail is pending
+   double mPendingTailLastTime{ 0.0 };
    std::vector<std::unique_ptr<TailBus>> mActiveTails;
    //! The callback has switched from the transport to the tails
    std::atomic<bool> mTailOnly{ false };

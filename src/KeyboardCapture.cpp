@@ -10,6 +10,8 @@
 
 #include "KeyboardCapture.h"
 
+#include "AudioIO.h"
+
 #if defined(__WXMAC__)
 #include "CFResources.h"
 #include <wx/textctrl.h>
@@ -168,6 +170,15 @@ public:
          }
 
          wxKeyEvent key = static_cast<wxKeyEvent &>( event );
+
+         // Audacity-DAW: Escape stops ringing effect tails at once, wherever
+         // the focus is (but not while recording)
+         if (type == wxEVT_CHAR_HOOK && key.GetKeyCode() == WXK_ESCAPE &&
+             !key.HasAnyModifiers()) {
+            auto audioIO = AudioIO::Get();
+            if (audioIO && audioIO->GetNumCaptureChannels() == 0)
+               audioIO->CloseTailStream();
+         }
 
          if ( !( KeyboardCapture::PreFilter::Call(key) ) )
             return Event_Skip;
