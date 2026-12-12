@@ -81,6 +81,8 @@ public:
       double sampleRate, size_t nChannels, ClipEffectSource source);
 
    ~ClipEffectChain() override;
+   ClipEffectChain(const ClipEffectChain &) = delete;
+   ClipEffectChain &operator=(const ClipEffectChain &) = delete;
 
    //! Delivers the next n samples per channel
    void Read(float *const *out, size_t n);
