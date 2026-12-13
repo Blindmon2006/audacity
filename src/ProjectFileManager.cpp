@@ -1369,14 +1369,14 @@ bool ProjectFileManager::Import(wxArrayString fileNames, bool addToHistory)
    const auto isBeatsAndMeasures = AdornedRulerPanel::Get(mProject).GetTimeDisplayMode() ==
           TimeDisplayMode::BeatsAndMeasures;
 
-   // Audacity-DAW: only in music mode
-   const auto doTempoDetection =
-      ProjectMusicMode::Get(mProject).IsOn() &&
-      (projectIsEmpty ?
-         ImportExportPrefs::MusicFileImportSetting.Read() != wxString { "No" } :
-         existingProjectPrefs == wxString { "Match" } ||
-            (existingProjectPrefs == wxString { "MatchIfBeatsAndMeasures" } &&
-             isBeatsAndMeasures));
+   // Audacity-DAW: Audacity's own detection (for loops only) is replaced by
+   // the music mode's (see ProjectWarpSettings::AfterImport); none in audio
+   // mode
+   const auto doTempoDetection = false;
+   (void)projectIsEmpty;
+   (void)existingProjectPrefs;
+   (void)isBeatsAndMeasures;
+   const auto clipsBefore = ProjectWarpSettings::AllClips(mProject);
 
    auto& pfm = ProjectFileManager::Get(mProject);
    const std::vector<wxString> fNameVector { fileNames.begin(),
@@ -1388,8 +1388,9 @@ bool ProjectFileManager::Import(wxArrayString fileNames, bool addToHistory)
    if (!success)
       return false;
 
-   // Audacity-DAW: match the new audio to the project tempo, if that is on
-   ProjectWarpSettings::Get(mProject).WarpNewClips();
+   // Audacity-DAW: in music mode, offer the tempo of the new audio, and
+   // match it to the project tempo if that is on
+   ProjectWarpSettings::Get(mProject).AfterImport(clipsBefore);
 
    // Last track in the project is the one that was just added. Use it for
    // focus, etc.

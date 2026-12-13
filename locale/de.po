@@ -22218,3 +22218,69 @@ msgstr "&Achtel"
 #: src/WarpSupport.cpp
 msgid "&Sixteenths"
 msgstr "&Sechzehntel"
+
+msgid "quarters"
+msgstr "Viertel"
+
+#, c-format
+msgid ""
+"\"%s\": no regular beat found (for example speech, or shorter than three "
+"seconds); left as it is."
+msgstr ""
+"„%s“: kein gleichmäßiger Schlag gefunden (zum Beispiel Sprache, oder kürzer "
+"als drei Sekunden); unverändert gelassen."
+
+#, c-format
+msgid ""
+"\"%s\": was about %s BPM (from %s to %s), now %s BPM throughout, on a grid "
+"of %s; %d piece(s)."
+msgstr ""
+"„%s“: vorher etwa %s BPM (zwischen %s und %s), jetzt durchgehend %s BPM, "
+"Raster %s; %d Abschnitt(e)."
+
+#, c-format
+msgid "... and %d more."
+msgstr "… und %d weitere."
+
+msgid ""
+"There is no audio in the project yet. Audio you import from now on is "
+"matched to the project tempo."
+msgstr ""
+"Im Projekt ist noch kein Audio. Audio, das du ab jetzt importierst, wird ans"
+" Projekttempo angeglichen."
+
+#, c-format
+msgid "The original timing is back (%d clip(s))."
+msgstr "Das ursprüngliche Timing ist wiederhergestellt (%d Clip(s))."
+
+msgid "Detect Tempo on Import"
+msgstr "Tempo beim Import erkennen"
+
+msgid "Finding the tempo of the imported audio..."
+msgstr "Das Tempo des importierten Audios wird ermittelt …"
+
+#, c-format
+msgid ""
+"The imported audio \"%s\" has a tempo of about %s BPM (from %s to %s).\n"
+"\n"
+"Set the project tempo to %s BPM? The audio keeps its speed, and its first downbeat is put on a bar line."
+msgstr ""
+"Audacity hat festgestellt, dass das importierte Audio „%s“ ein Tempo von etwa %s BPM hat (zwischen %s und %s).\n"
+"\n"
+"Soll das Projekttempo auf %s BPM eingestellt werden? Das Audio behält seine Geschwindigkeit, und seine erste Eins wird auf einen Taktanfang gelegt."
+
+msgid ""
+"The other clips in the project follow the new tempo, as with any tempo "
+"change."
+msgstr ""
+"Die übrigen Clips im Projekt folgen dem neuen Tempo, wie bei jeder "
+"Tempoänderung."
+
+msgid "Music Mode"
+msgstr "Musik-Modus"
+
+msgid "sixteenths"
+msgstr "Sechzehntel"
+
+msgid "eighths"
+msgstr "Achtel"

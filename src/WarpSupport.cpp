@@ -8,18 +8,20 @@
 
 #include "AudacityMessageBox.h"
 #include "BasicUI.h"
-#include "BeatTracker.h"
 #include "CommandContext.h"
 #include "CommonCommandFlags.h"
+#include "Internat.h"
 #include "MenuRegistry.h"
 #include "MusicMode.h"
 #include "Prefs.h"
 #include "Project.h"
+#include "ProjectAudioIO.h"
+#include "ProjectAudioManager.h"
 #include "ProjectHistory.h"
 #include "ProjectTimeSignature.h"
 #include "UndoManager.h"
 #include "Viewport.h"
-#include "WarpPlanner.h"
+#include "WarpCore.h"
 #include "WaveClip.h"
 #include "WaveTrack.h"
 #include "XMLAttributeValueView.h"
@@ -28,9 +30,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
-#include <random>
-#include <sstream>
+#include <vector>
 
 namespace
 {
@@ -40,375 +40,160 @@ const AudacityProject::AttachedObjects::RegisteredFactory sKey {
    }
 };
 
-// ---------------------------------------------------------------------------
-// Beat analysis of a clip, kept with the clip. Times in seconds from the
-// start of the clip's audio data (hidden parts included), so that trimming
-// does not invalidate it.
-struct Analysis
+WarpCore::Grid MakeGrid(AudacityProject& project)
 {
-   double from = 0, to = 0;
-   std::vector<double> beats;
-   std::vector<int> beatInBar;
-   std::vector<double> onsets;
-};
-
-std::string Encode(const Analysis& a)
-{
-   std::ostringstream out;
-   out.precision(9);
-   out << "v1|" << a.from << '|' << a.to << '|';
-   for (size_t i = 0; i < a.beats.size(); ++i)
-      out << (i ? "," : "") << a.beats[i];
-   out << '|';
-   for (size_t i = 0; i < a.beatInBar.size(); ++i)
-      out << (i ? "," : "") << a.beatInBar[i];
-   out << '|';
-   for (size_t i = 0; i < a.onsets.size(); ++i)
-      out << (i ? "," : "") << a.onsets[i];
-   return out.str();
+   const auto& timeSignature = ProjectTimeSignature::Get(project);
+   WarpCore::Grid grid;
+   grid.tempo = timeSignature.GetTempo();
+   grid.beatDuration = timeSignature.GetBeatDuration();
+   grid.barDuration = timeSignature.GetBarDuration();
+   grid.beatsPerBar = timeSignature.GetUpperTimeSignature();
+   return grid;
 }
 
-template <typename T>
-std::vector<T> ParseList(const std::string& text)
+wxString Bpm(double bpm)
 {
-   std::vector<T> result;
-   std::istringstream in { text };
-   std::string item;
-   while (std::getline(in, item, ','))
-      if (!item.empty())
-      {
-         std::istringstream value { item };
-         T v {};
-         if (value >> v)
-            result.push_back(v);
-      }
-   return result;
+   return Internat::ToDisplayString(bpm, 1);
 }
 
-std::vector<std::string> Split(const std::string& text, char separator)
+TranslatableString GridName(int subdivision)
 {
-   std::vector<std::string> parts;
-   std::string part;
-   std::istringstream in { text };
-   while (std::getline(in, part, separator))
-      parts.push_back(part);
-   if (!text.empty() && text.back() == separator)
-      parts.emplace_back();
-   return parts;
+   return subdivision == 4 ? XO("sixteenths") :
+          subdivision == 2 ? XO("eighths") :
+                             XO("quarters");
 }
 
-bool Decode(const std::string& text, Analysis& a)
+using Work = std::vector<std::pair<WaveTrack*, std::shared_ptr<WaveClip>>>;
+
+//! Warps the clips; reports what happened. @return false if cancelled
+bool WarpClips(
+   AudacityProject& project, const Work& work, int subdivision,
+   std::vector<TranslatableString>& report)
 {
-   const auto parts = Split(text, '|');
-   if (parts.size() != 6 || parts[0] != "v1")
-      return false;
-   a.from = std::atof(parts[1].c_str());
-   a.to = std::atof(parts[2].c_str());
-   a.beats = ParseList<double>(parts[3]);
-   a.beatInBar = ParseList<int>(parts[4]);
-   a.onsets = ParseList<double>(parts[5]);
-   return a.beats.size() == a.beatInBar.size();
-}
-
-// How to undo the warping of a clip, kept with its first piece
-struct WarpInfo
-{
-   double originalStart = 0;
-   double visibleSamples = 0;
-   double tempo = 120;
-   double chainStart = 0;
-};
-
-std::string Encode(const WarpInfo& info)
-{
-   std::ostringstream out;
-   out.precision(12);
-   out << "v1|" << info.originalStart << '|' << info.visibleSamples << '|'
-       << info.tempo << '|' << info.chainStart;
-   return out.str();
-}
-
-bool Decode(const std::string& text, WarpInfo& info)
-{
-   const auto parts = Split(text, '|');
-   if (parts.size() != 5 || parts[0] != "v1")
-      return false;
-   info.originalStart = std::atof(parts[1].c_str());
-   info.visibleSamples = std::atof(parts[2].c_str());
-   info.tempo = std::atof(parts[3].c_str());
-   info.chainStart = std::atof(parts[4].c_str());
-   return info.tempo > 0;
-}
-
-std::string NewGroupId()
-{
-   static std::mt19937_64 generator { std::random_device {}() };
-   std::ostringstream out;
-   out << std::hex << generator();
-   return out.str();
-}
-
-double VisibleStart(const WaveClip& clip)
-{
-   return clip.TimeToSamples(clip.GetTrimLeft()).as_double() / clip.GetRate();
-}
-
-enum class Outcome
-{
-   Warped,
-   NotRhythmic,
-   Cancelled,
-};
-
-//! Finds the beats of the visible audio of the clip
-bool Analyse(
-   const WaveClip& clip, AudacityProject& project, BasicUI::ProgressDialog& progress,
-   const TranslatableString& message, Analysis& result)
-{
-   const auto rate = clip.GetRate();
-   const auto total = clip.GetVisibleSampleCount().as_size_t();
-   const auto nChannels = clip.NChannels();
-   std::vector<float> mono(total, 0.0f), buffer;
-   constexpr size_t Block = 65536;
-   buffer.resize(Block);
-   for (size_t done = 0; done < total;)
-   {
-      const auto n = std::min(Block, total - done);
-      for (size_t c = 0; c < nChannels; ++c)
-      {
-         clip.GetSamples(
-            c, reinterpret_cast<samplePtr>(buffer.data()), floatSample,
-            sampleCount { done }, n, false);
-         for (size_t i = 0; i < n; ++i)
-            mono[done + i] += buffer[i] / nChannels;
-      }
-      done += n;
-   }
-   auto& timeSignature = ProjectTimeSignature::Get(project);
-   MIR::BeatTrackerOptions options;
-   options.beatsPerBar = std::max(1, timeSignature.GetUpperTimeSignature());
-   options.preferredBpm = timeSignature.GetTempo();
-   bool cancelled = false;
-   const auto beats = MIR::TrackBeats(
-      mono.data(), mono.size(), rate, options, [&](double fraction) {
-         if (progress.Poll(
-                static_cast<unsigned long long>(fraction * 1000), 1000,
-                message) != BasicUI::ProgressResult::Success)
-         {
-            cancelled = true;
-            return false;
-         }
-         return true;
-      });
-   if (cancelled)
-      return false;
-   const double offset = VisibleStart(clip);
-   result = {};
-   result.from = offset;
-   result.to = offset + static_cast<double>(total) / rate;
-   for (auto t : beats.beats)
-      result.beats.push_back(offset + t);
-   result.beatInBar = beats.beatInBar;
-   for (auto t : beats.onsets)
-      result.onsets.push_back(offset + t);
-   return true;
-}
-
-Outcome WarpClip(
-   AudacityProject& project, WaveTrack& track,
-   const std::shared_ptr<WaveClip>& clip, int subdivision,
-   BasicUI::ProgressDialog& progress, const TranslatableString& message)
-{
-   auto& timeSignature = ProjectTimeSignature::Get(project);
-   const double beatDuration = timeSignature.GetBeatDuration();
-   const double barDuration = timeSignature.GetBarDuration();
-   const double rate = clip->GetRate();
-   const double visibleStart = VisibleStart(*clip);
-   const double visibleDuration =
-      clip->GetVisibleSampleCount().as_double() / rate;
-   if (visibleDuration < 3.0)
-      return Outcome::NotRhythmic;
-
-   Analysis analysis;
-   if (!Decode(clip->GetBeatAnalysis(), analysis) ||
-       analysis.from > visibleStart + 1e-6 ||
-       analysis.to < visibleStart + visibleDuration - 1e-6)
-   {
-      if (!Analyse(*clip, project, progress, message, analysis))
-         return Outcome::Cancelled;
-      clip->SetBeatAnalysis(Encode(analysis));
-   }
-
-   // The beats in the visible part, in seconds from its start
-   MIR::BeatTrackerResult beats;
-   for (size_t i = 0; i < analysis.beats.size(); ++i)
-   {
-      const double t = analysis.beats[i] - visibleStart;
-      if (t >= 0 && t <= visibleDuration)
-      {
-         beats.beats.push_back(t);
-         beats.beatInBar.push_back(analysis.beatInBar[i]);
-      }
-   }
-   for (auto t : analysis.onsets)
-      if (t - visibleStart >= 0 && t - visibleStart <= visibleDuration)
-         beats.onsets.push_back(t - visibleStart);
-   if (beats.beats.size() < 4)
-      return Outcome::NotRhythmic;
-
-   const auto markers = MIR::MakeWarpMarkers(beats, subdivision);
-   const double start = clip->GetPlayStartTime();
-   const double ratio = clip->GetStretchRatio();
-   // The first "one" goes to the nearest bar line
-   size_t one = 0;
-   while (one < beats.beatInBar.size() && beats.beatInBar[one] != 0)
-      ++one;
-   if (one == beats.beatInBar.size())
-      one = 0;
-   const double oneNow = start + beats.beats[one] * ratio;
-   double oneOnGrid = std::round(oneNow / barDuration) * barDuration;
-   auto pieces = MIR::PlanWarpPieces(
-      markers, visibleDuration, [&](double beat) {
-         return oneOnGrid + (beat - static_cast<double>(one)) * beatDuration;
-      });
-   if (pieces.empty())
-      return Outcome::NotRhythmic;
-   // Not before the start of the project
-   while (pieces.front().targetStart < 0)
-      for (auto& piece : pieces)
-      {
-         piece.targetStart += barDuration;
-         piece.targetEnd += barDuration;
-      }
-
-   WarpInfo info;
-   info.originalStart = start;
-   info.visibleSamples = clip->GetVisibleSampleCount().as_double();
-   info.tempo = timeSignature.GetTempo();
-   info.chainStart = pieces.front().targetStart;
-   const double originalClipRatio = clip->GetClipStretchRatio();
-
-   // Cut into pieces (each keeps the whole audio, hidden outside it)
-   std::vector<std::shared_ptr<WaveClip>> clips { clip };
-   for (size_t k = 1; k < pieces.size(); ++k)
-   {
-      const auto [left, right] =
-         track.SplitAt(start + pieces[k].sourceStart * ratio);
-      if (!right)
-         break;
-      clips.push_back(right);
-   }
-   // Place and stretch each piece
-   const auto group = NewGroupId();
-   for (size_t k = 0; k < clips.size(); ++k)
-   {
-      const auto& piece = pieces[k];
-      // With fewer pieces than planned (should not happen), the last one
-      // reaches to the end
-      const double targetEnd =
-         k + 1 == clips.size() ? pieces.back().targetEnd : piece.targetEnd;
-      auto& pieceClip = *clips[k];
-      pieceClip.SetPlayStartTime(piece.targetStart);
-      pieceClip.StretchRightTo(targetEnd);
-      pieceClip.SetWarp(group, static_cast<int>(k), originalClipRatio);
-      if (k > 0)
-      {
-         pieceClip.SetBeatAnalysis({});
-         pieceClip.SetWarpInfo({});
-      }
-   }
-   clips.front()->SetWarpInfo(Encode(info));
-   return Outcome::Warped;
-}
-
-void UnwarpTrack(AudacityProject& project, WaveTrack& track)
-{
-   const double tempo = ProjectTimeSignature::Get(project).GetTempo();
-   std::map<std::string, std::vector<std::shared_ptr<WaveClip>>> groups;
-   for (const auto&& clip : track.Intervals())
-      if (!clip->GetWarpGroup().empty())
-         groups[clip->GetWarpGroup()].push_back(clip);
-
-   for (auto& [group, pieces] : groups)
-   {
-      std::sort(pieces.begin(), pieces.end(), [](const auto& a, const auto& b) {
-         return a->GetPlayStartTime() < b->GetPlayStartTime();
-      });
-      // Complete and untouched: each index once, in order
-      bool complete = true;
-      for (size_t k = 0; k < pieces.size() && complete; ++k)
-         complete = pieces[k]->GetWarpIndex() == static_cast<int>(k);
-      WarpInfo info;
-      complete = complete && Decode(pieces.front()->GetWarpInfo(), info);
-      if (complete)
-      {
-         auto& first = *pieces.front();
-         const double f = info.tempo / tempo;
-         const double shift = first.GetPlayStartTime() - info.chainStart * f;
-         const double restoredStart = info.originalStart * f + shift;
-         first.StretchBy(
-            first.GetWarpOriginalRatio() / first.GetClipStretchRatio());
-         first.SetPlayStartTime(restoredStart);
-         first.TrimRightTo(
-            restoredStart +
-            info.visibleSamples / first.GetRate() * first.GetStretchRatio());
-         first.ClearWarp();
-         for (size_t k = 1; k < pieces.size(); ++k)
-            track.RemoveInterval(pieces[k]);
-         continue;
-      }
-      // Edited: give each run of touching pieces its original ratio again,
-      // one after the other from where the run starts
-      double runEnd = -1e300;
-      double position = 0;
-      for (auto& piece : pieces)
-      {
-         const bool touches =
-            std::abs(piece->GetPlayStartTime() - runEnd) < 1.5 / piece->GetRate();
-         runEnd = piece->GetPlayEndTime();
-         piece->StretchBy(
-            piece->GetWarpOriginalRatio() / piece->GetClipStretchRatio());
-         if (touches)
-            piece->SetPlayStartTime(position);
-         position = piece->GetPlayEndTime();
-         piece->ClearWarp();
-      }
-   }
-}
-
-bool WarpAll(AudacityProject& project, int subdivision, bool onlyNew)
-{
-   std::vector<std::pair<WaveTrack*, std::shared_ptr<WaveClip>>> work;
-   for (auto track : TrackList::Get(project).Any<WaveTrack>())
-      for (const auto&& clip : track->Intervals())
-         if (clip->GetWarpGroup().empty() &&
-             (!onlyNew || clip->GetBeatAnalysis().empty()))
-            work.emplace_back(track, clip);
-   if (work.empty())
-      return true;
+   const auto grid = MakeGrid(project);
    auto progress = BasicUI::MakeProgress(
       XO("Match to Project Tempo"), XO("Finding the beats..."));
-   int notRhythmic = 0;
    for (size_t i = 0; i < work.size(); ++i)
    {
-      auto& [track, clip] = work[i];
+      const auto& [track, clip] = work[i];
+      const auto name = clip->GetName();
       const auto message = XO("Clip %d of %d: \"%s\"")
                               .Format(static_cast<int>(i + 1),
-                                 static_cast<int>(work.size()), clip->GetName());
-      const auto outcome =
-         WarpClip(project, *track, clip, subdivision, *progress, message);
-      if (outcome == Outcome::Cancelled)
+                                 static_cast<int>(work.size()), name);
+      auto onProgress = [&](double fraction) {
+         return progress->Poll(
+                   static_cast<unsigned long long>(fraction * 1000), 1000,
+                   message) == BasicUI::ProgressResult::Success;
+      };
+      // Tempo as heard before matching
+      const double ratioBefore = clip->GetStretchRatio();
+      if (WarpCore::VisibleDuration(*clip) >= 3.0 &&
+          !WarpCore::EnsureAnalysis(*clip, grid, onProgress))
          return false;
-      if (outcome == Outcome::NotRhythmic)
-         ++notRhythmic;
+      const auto tempo = WarpCore::GetClipTempo(*clip);
+      const auto outcome =
+         WarpCore::WarpClip(*track, clip, grid, subdivision, onProgress);
+      if (outcome == WarpCore::Outcome::Cancelled)
+         return false;
+      if (outcome == WarpCore::Outcome::NotRhythmic || !tempo)
+      {
+         report.push_back(
+            XO("\"%s\": no regular beat found (for example speech, or "
+               "shorter than three seconds); left as it is.")
+               .Format(name));
+         continue;
+      }
+      int pieces = 0;
+      const auto group = clip->GetWarpGroup();
+      for (const auto&& other : track->Intervals())
+         if (other->GetWarpGroup() == group)
+            ++pieces;
+      report.push_back(
+         XO("\"%s\": was about %s BPM (from %s to %s), now %s BPM "
+            "throughout, on a grid of %s; %d piece(s).")
+            .Format(
+               name, Bpm(tempo->bpm / ratioBefore),
+               Bpm(tempo->minBpm / ratioBefore),
+               Bpm(tempo->maxBpm / ratioBefore), Bpm(grid.tempo),
+               GridName(subdivision), pieces));
    }
-   progress.reset();
-   if (notRhythmic > 0)
-      BasicUI::ShowMessageBox(
-         XO("%d clip(s) had no regular beat (or were shorter than three "
-            "seconds) and were left as they are.")
-            .Format(notRhythmic));
    return true;
+}
+
+void ShowReport(
+   const TranslatableString& title, const std::vector<TranslatableString>& lines)
+{
+   TranslatableString text;
+   const size_t shown = std::min<size_t>(lines.size(), 12);
+   for (size_t i = 0; i < shown; ++i)
+      text += (i ? Verbatim("\n") : Verbatim("")) + lines[i];
+   if (lines.size() > shown)
+      text += Verbatim("\n") +
+              XO("... and %d more.").Format(
+                 static_cast<int>(lines.size() - shown));
+   AudacityMessageBox(text, title);
+}
+
+Work AllUnwarpedClips(AudacityProject& project)
+{
+   Work work;
+   for (auto track : TrackList::Get(project).Any<WaveTrack>())
+      for (const auto&& clip : track->Intervals())
+         if (clip->GetWarpGroup().empty())
+            work.emplace_back(track, clip);
+   return work;
+}
+
+int UnwarpAll(AudacityProject& project)
+{
+   const double tempo = ProjectTimeSignature::Get(project).GetTempo();
+   int count = 0;
+   for (auto track : TrackList::Get(project).Any<WaveTrack>())
+      count += WarpCore::UnwarpTrack(*track, tempo);
+   return count;
+}
+
+//! Sets the project tempo; the given clips keep their speed and place
+void SetTempoKeepingClips(
+   AudacityProject& project, const Work& clips, double tempo)
+{
+   auto& timeSignature = ProjectTimeSignature::Get(project);
+   const double oldTempo = timeSignature.GetTempo();
+   std::vector<double> starts;
+   for (const auto& [track, clip] : clips)
+      starts.push_back(clip->GetPlayStartTime());
+   // All tracks follow the tempo (stretched), as always in Audacity...
+   timeSignature.SetTempo(tempo);
+   // ... but not the new audio
+   for (size_t i = 0; i < clips.size(); ++i)
+   {
+      auto& clip = *clips[i].second;
+      clip.StretchBy(tempo / oldTempo);
+      clip.SetPlayStartTime(starts[i]);
+   }
+}
+
+//! Moves the clips so that the first "one" of the first of them lands on a
+//! bar line (the nearest one that keeps the clips after the project start)
+void AlignToBar(AudacityProject& project, const Work& clips)
+{
+   if (clips.empty())
+      return;
+   const auto& [firstTrack, first] = clips.front();
+   const auto tempo = WarpCore::GetClipTempo(*first);
+   if (!tempo)
+      return;
+   const double bar = ProjectTimeSignature::Get(project).GetBarDuration();
+   const double one = first->GetPlayStartTime() + tempo->firstDownbeat;
+   double target = std::round(one / bar) * bar;
+   double earliest = first->GetPlayStartTime();
+   for (const auto& [track, clip] : clips)
+      earliest = std::min(earliest, clip->GetPlayStartTime());
+   while (earliest + (target - one) < -1e-9)
+      target += bar;
+   const double shift = target - one;
+   for (const auto& [track, clip] : clips)
+      clip->ShiftBy(shift);
 }
 } // namespace
 
@@ -435,23 +220,51 @@ void ProjectWarpSettings::SetQuietly(bool enabled, int subdivision)
    Publish({});
 }
 
+std::set<const WaveClip*>
+ProjectWarpSettings::AllClips(const AudacityProject& project)
+{
+   std::set<const WaveClip*> clips;
+   for (auto track : TrackList::Get(project).Any<const WaveTrack>())
+      for (const auto&& clip : track->Intervals())
+         clips.insert(clip.get());
+   return clips;
+}
+
 bool ProjectWarpSettings::SetEnabled(bool enabled)
 {
    if (enabled == mEnabled)
+   {
+      Publish({});
       return true;
+   }
+   if (!CheckMusicMode(mProject))
+   {
+      Publish({});
+      return false;
+   }
+   StopAudioForEditing(mProject);
    auto& history = ProjectHistory::Get(mProject);
+   std::vector<TranslatableString> report;
    if (enabled)
    {
-      if (!WarpAll(mProject, mSubdivision, false))
+      const auto work = AllUnwarpedClips(mProject);
+      if (!WarpClips(mProject, work, mSubdivision, report))
       {
          history.RollbackState();
          Publish({});
          return false;
       }
+      if (work.empty())
+         report.push_back(
+            XO("There is no audio in the project yet. Audio you import from "
+               "now on is matched to the project tempo."));
    }
    else
-      for (auto track : TrackList::Get(mProject).Any<WaveTrack>())
-         UnwarpTrack(mProject, *track);
+   {
+      const auto count = UnwarpAll(mProject);
+      report.push_back(
+         XO("The original timing is back (%d clip(s)).").Format(count));
+   }
    mEnabled = enabled;
    history.PushState(
       enabled ? XO("Matched tracks to the project tempo") :
@@ -459,6 +272,7 @@ bool ProjectWarpSettings::SetEnabled(bool enabled)
       XO("Match to Tempo"));
    Viewport::Get(mProject).Redraw();
    Publish({});
+   ShowReport(XO("Match to Project Tempo"), report);
    return true;
 }
 
@@ -467,15 +281,24 @@ bool ProjectWarpSettings::SetSubdivision(int subdivision)
    if (subdivision != 1 && subdivision != 2 && subdivision != 4)
       return false;
    if (subdivision == mSubdivision)
+   {
+      Publish({});
       return true;
+   }
+   if (!CheckMusicMode(mProject))
+   {
+      Publish({});
+      return false;
+   }
+   StopAudioForEditing(mProject);
    const auto previous = mSubdivision;
    mSubdivision = subdivision;
    auto& history = ProjectHistory::Get(mProject);
+   std::vector<TranslatableString> report;
    if (mEnabled)
    {
-      for (auto track : TrackList::Get(mProject).Any<WaveTrack>())
-         UnwarpTrack(mProject, *track);
-      if (!WarpAll(mProject, mSubdivision, false))
+      UnwarpAll(mProject);
+      if (!WarpClips(mProject, AllUnwarpedClips(mProject), mSubdivision, report))
       {
          history.RollbackState();
          mSubdivision = previous;
@@ -487,16 +310,123 @@ bool ProjectWarpSettings::SetSubdivision(int subdivision)
       XO("Changed the grid for matching to the tempo"), XO("Match to Tempo"));
    Viewport::Get(mProject).Redraw();
    Publish({});
+   if (!report.empty())
+      ShowReport(XO("Match to Project Tempo"), report);
    return true;
 }
 
-void ProjectWarpSettings::WarpNewClips()
+void ProjectWarpSettings::AfterImport(const std::set<const WaveClip*>& clipsBefore)
 {
-   if (!mEnabled || !ProjectMusicMode::Get(mProject).IsOn())
+   if (!ProjectMusicMode::Get(mProject).IsOn())
       return;
-   if (WarpAll(mProject, mSubdivision, true))
-      ProjectHistory::Get(mProject).ModifyState(false);
-   Viewport::Get(mProject).Redraw();
+   Work newClips;
+   for (auto track : TrackList::Get(mProject).Any<WaveTrack>())
+      for (const auto&& clip : track->Intervals())
+         if (!clipsBefore.count(clip.get()))
+            newClips.emplace_back(track, clip);
+   if (newClips.empty())
+      return;
+   bool changed = false;
+
+   if (IsImportTempoDetectionOn())
+   {
+      const auto grid = MakeGrid(mProject);
+      bool cancelled = false;
+      {
+         auto progress = BasicUI::MakeProgress(
+            XO("Detect Tempo on Import"),
+            XO("Finding the tempo of the imported audio..."));
+         for (const auto& [track, clip] : newClips)
+         {
+            if (WarpCore::VisibleDuration(*clip) < 3.0)
+               continue;
+            if (!WarpCore::EnsureAnalysis(*clip, grid, [&](double fraction) {
+                   return progress->Poll(
+                             static_cast<unsigned long long>(fraction * 1000),
+                             1000) == BasicUI::ProgressResult::Success;
+                }))
+            {
+               cancelled = true;
+               break;
+            }
+            changed = true; // the analysis is kept with the clip
+         }
+      }
+      // The longest clip with a clear beat
+      const WaveClip* best = nullptr;
+      std::optional<WarpCore::ClipTempo> bestTempo;
+      for (const auto& [track, clip] : newClips)
+         if (const auto tempo = WarpCore::GetClipTempo(*clip);
+             !cancelled && tempo &&
+             tempo->confidence >= WarpCore::MinConfidenceToSuggest &&
+             (!best || clip->GetPlayDuration() > best->GetPlayDuration()))
+         {
+            best = clip.get();
+            bestTempo = tempo;
+         }
+      if (best)
+      {
+         const double heard = bestTempo->bpm / best->GetStretchRatio();
+         const double suggested = std::round(heard * 100) / 100;
+         const bool others = AllClips(mProject).size() > newClips.size();
+         auto question =
+            XO("The imported audio \"%s\" has a tempo of about %s BPM "
+               "(from %s to %s).\n\n"
+               "Set the project tempo to %s BPM? The audio keeps its speed, "
+               "and its first downbeat is put on a bar line.")
+               .Format(
+                  best->GetName(), Bpm(heard),
+                  Bpm(bestTempo->minBpm / best->GetStretchRatio()),
+                  Bpm(bestTempo->maxBpm / best->GetStretchRatio()),
+                  Internat::ToDisplayString(suggested, 2));
+         if (others)
+            question += Verbatim("\n\n") +
+                        XO("The other clips in the project follow the new "
+                           "tempo, as with any tempo change.");
+         if (AudacityMessageBox(
+                question, XO("Detect Tempo on Import"),
+                wxYES_NO | wxICON_QUESTION) == wxYES)
+         {
+            StopAudioForEditing(mProject);
+            SetTempoKeepingClips(mProject, newClips, suggested);
+            AlignToBar(mProject, newClips);
+            changed = true;
+         }
+      }
+   }
+
+   if (mEnabled)
+   {
+      std::vector<TranslatableString> report;
+      if (WarpClips(mProject, newClips, mSubdivision, report))
+      {
+         changed = true;
+         ShowReport(XO("Match to Project Tempo"), report);
+      }
+   }
+
+   if (changed)
+   {
+      ProjectHistory::Get(mProject).ModifyState(true);
+      Viewport::Get(mProject).Redraw();
+   }
+}
+
+bool CheckMusicMode(AudacityProject& project)
+{
+   if (ProjectMusicMode::Get(project).IsOn())
+      return true;
+   AudacityMessageBox(
+      XO("This works only in music mode. Switch it on with F6 (View > Music "
+         "Mode)."),
+      XO("Music Mode"));
+   return false;
+}
+
+void StopAudioForEditing(AudacityProject& project)
+{
+   if (ProjectAudioIO::Get(project).IsAudioActive())
+      ProjectAudioManager::Get(project).Stop();
 }
 
 // Saved with the project
@@ -567,16 +497,6 @@ void SetImportTempoDetection(bool on)
 // Menu commands (View menu), easier with a screen reader than the toolbar
 namespace
 {
-bool CheckMusicMode(AudacityProject& project)
-{
-   if (ProjectMusicMode::Get(project).IsOn())
-      return true;
-   BasicUI::ShowMessageBox(
-      XO("This works only in music mode. Switch it on with F6 (View > Music "
-         "Mode)."));
-   return false;
-}
-
 void OnToggleImportTempo(const CommandContext& context)
 {
    if (!CheckMusicMode(context.project))
@@ -619,7 +539,7 @@ AttachedItem sAttachment {
          })),
       Command(
          wxT("MatchToProjectTempo"), XXO("Match Tracks to Project &Tempo"),
-         OnToggleWarp, AudioIONotBusyFlag(),
+         OnToggleWarp, AlwaysEnabledFlag,
          Options {}.CheckTest([](const AudacityProject& project) {
             return ProjectWarpSettings::Get(project).IsEnabled();
          })),
@@ -628,15 +548,15 @@ AttachedItem sAttachment {
          Command(
             wxT("MatchGridQuarters"), XXO("&Quarters"),
             [](const CommandContext& context) { SetGrid(context, 1); },
-            AudioIONotBusyFlag(), Checked(1)),
+            AlwaysEnabledFlag, Checked(1)),
          Command(
             wxT("MatchGridEighths"), XXO("&Eighths"),
             [](const CommandContext& context) { SetGrid(context, 2); },
-            AudioIONotBusyFlag(), Checked(2)),
+            AlwaysEnabledFlag, Checked(2)),
          Command(
             wxT("MatchGridSixteenths"), XXO("&Sixteenths"),
             [](const CommandContext& context) { SetGrid(context, 4); },
-            AudioIONotBusyFlag(), Checked(4)))),
+            AlwaysEnabledFlag, Checked(4)))),
    { wxT("View/Basic"), { OrderingHint::After, wxT("MusicMode") } }
 };
 } // namespace

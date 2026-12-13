@@ -198,7 +198,7 @@ std::vector<float> Normalize(const std::vector<float>& x, double frameRate)
 bool TrackTempo(
    const std::vector<float>& odf, double frameRate,
    const BeatTrackerOptions& options, std::vector<double>& periods,
-   const std::function<bool(double)>& progress)
+   double& confidence, const std::function<bool(double)>& progress)
 {
    const size_t n = odf.size();
    const auto windowLength = static_cast<size_t>(frameRate * 8.0);
@@ -221,6 +221,8 @@ bool TrackTempo(
          centres.push_back(std::min(start + windowLength / 2, n - 1));
 
    std::vector<std::vector<float>> salience;
+   // Periodicity before the prior and the normalization, for the confidence
+   std::vector<std::vector<float>> periodicity;
    std::vector<double> segment, autocorrelation(maxLag + 1);
    for (size_t w = 0; w < centres.size(); ++w)
    {
@@ -252,7 +254,7 @@ bool TrackTempo(
          const double f = lag - i;
          return ((1 - f) * autocorrelation[i] + f * autocorrelation[i + 1]) / zero;
       };
-      std::vector<float> s(numStates);
+      std::vector<float> s(numStates), raw(numStates);
       float best = 0;
       for (size_t k = 0; k < numStates; ++k)
       {
@@ -262,6 +264,9 @@ bool TrackTempo(
          for (int m = 1; m <= 4; ++m)
             value += at(m * period) / m;
          value += 0.25 * at(period / 2);
+         // Normalized: a perfectly periodic signal gives about 1
+         raw[k] = static_cast<float>(
+            std::max(0.0, value / (1.0 + 1.0 / 2 + 1.0 / 3 + 1.0 / 4 + 0.25)));
          const double octaves = std::log2(bpms[k] / options.preferredBpm);
          value *= std::exp(-0.5 * octaves * octaves / (0.9 * 0.9));
          s[k] = static_cast<float>(std::max(0.0, value));
@@ -271,6 +276,7 @@ bool TrackTempo(
          for (auto& v : s)
             v /= best;
       salience.push_back(std::move(s));
+      periodicity.push_back(std::move(raw));
    }
 
    // Viterbi: the tempo may drift (up to 10 % per second) but not jump
@@ -305,12 +311,20 @@ bool TrackTempo(
       std::swap(score, next);
    }
    std::vector<double> path(salience.size());
+   std::vector<double> periodicityOnPath(salience.size());
    int state = static_cast<int>(
       std::max_element(score.begin(), score.end()) - score.begin());
    for (size_t w = salience.size(); w-- > 0;)
    {
       path[w] = bpms[state];
+      periodicityOnPath[w] = periodicity[w][state];
       state = back[w][state];
+   }
+   {
+      auto sorted = periodicityOnPath;
+      std::nth_element(
+         sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+      confidence = sorted[sorted.size() / 2];
    }
 
    // Period per frame, interpolated between window centres
@@ -413,8 +427,10 @@ BeatTrackerResult TrackBeats(
    const auto bassOdf = Normalize(onsets.bass, frameRate);
 
    std::vector<double> periods;
-   if (!TrackTempo(odf, frameRate, options, periods, progress))
+   double confidence = 0;
+   if (!TrackTempo(odf, frameRate, options, periods, confidence, progress))
       return result;
+   result.confidence = confidence;
    if (progress && !progress(0.92))
       return result;
    auto beatFrames = FindBeats(odf, periods);

@@ -173,6 +173,8 @@ void TimeSignatureToolBar::Populate()
       {
          const auto tempo = mTempoControl->GetValue();
 
+         // Audacity-DAW: clips are stretched, so not while playing
+         StopAudioForEditing(mProject);
          ProjectTimeSignature::Get(mProject).SetTempo(tempo);
 
          ProjectHistory::Get(mProject).PushState(
@@ -235,8 +237,12 @@ void TimeSignatureToolBar::Populate()
          XO("Grid for matching to the tempo").Translation());
       warpSizer->Add(mWarpGridChoice, 0, wxALIGN_CENTER_VERTICAL);
 
+      // Audacity-DAW: the controls stay enabled, so that the keyboard (and
+      // a screen reader) always finds them; what is not possible is said
       mImportTempoBox->Bind(wxEVT_CHECKBOX, [this](auto&) {
-         SetImportTempoDetection(mImportTempoBox->GetValue());
+         if (CheckMusicMode(mProject))
+            SetImportTempoDetection(mImportTempoBox->GetValue());
+         UpdateMusicControls();
       });
       mWarpBox->Bind(wxEVT_CHECKBOX, [this](auto&) {
          ProjectWarpSettings::Get(mProject).SetEnabled(mWarpBox->GetValue());
@@ -287,24 +293,17 @@ void TimeSignatureToolBar::RegenerateTooltips()
 
 void TimeSignatureToolBar::UpdateMusicControls()
 {
-   const bool music = ProjectMusicMode::Get(mProject).IsOn();
+   // Audacity-DAW: always enabled (see Populate)
    const auto& warp = ProjectWarpSettings::Get(mProject);
    if (mImportTempoBox)
-   {
       mImportTempoBox->SetValue(IsImportTempoDetectionOn());
-      mImportTempoBox->Enable(music);
-   }
    if (mWarpBox)
-   {
       mWarpBox->SetValue(warp.IsEnabled());
-      mWarpBox->Enable(music && !mAudioBusy);
-   }
    if (mWarpGridChoice)
    {
       const auto subdivision = warp.GetSubdivision();
       mWarpGridChoice->SetSelection(
          subdivision == 4 ? 2 : subdivision == 2 ? 1 : 0);
-      mWarpGridChoice->Enable(music && !mAudioBusy);
    }
 }
 
@@ -322,11 +321,9 @@ void TimeSignatureToolBar::OnAudioIOEvent(const AudioIOEvent& event)
    case AudioIOEvent::PLAYBACK:
    case AudioIOEvent::CAPTURE:
       {
-         if(mTempoControl)
-            mTempoControl->Enable(!event.on);
-         // Audacity-DAW: no warping while audio plays
+         // Audacity-DAW: the tempo control stays enabled, so that the
+         // keyboard always finds it; a change stops playback first
          mAudioBusy = event.on;
-         UpdateMusicControls();
       } break;
    default: break;
    }

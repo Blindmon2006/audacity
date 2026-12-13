@@ -196,7 +196,9 @@ public:
                wxCommandEvent toggled{ wxEVT_CHECKBOX, box->GetId() };
                toggled.SetEventObject(box);
                toggled.SetInt(box->GetValue() ? 1 : 0);
-               box->GetEventHandler()->ProcessEvent(toggled);
+               // Later, when the key is done with: the handler may open a
+               // dialog, which must not get this Enter
+               box->GetEventHandler()->AddPendingEvent(toggled);
                return Event_Processed;
             }
          }

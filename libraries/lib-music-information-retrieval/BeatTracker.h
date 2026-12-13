@@ -39,6 +39,9 @@ struct BeatTrackerResult
    double medianBpm = 0;
    //! Times of clear onsets (attacks), also between the beats
    std::vector<double> onsets;
+   //! How regular the beat is: periodicity of the onsets at the tempo found
+   //! (0 to about 1; music with a beat is typically above 0.2, speech below)
+   double confidence = 0;
 };
 
 //! @param progress gets the fraction done; returns false to cancel

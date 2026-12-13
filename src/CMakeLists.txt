@@ -235,6 +235,8 @@ set( SOURCES
       TransportUtilities.h
       VoiceKey.cpp
       VoiceKey.h
+      WarpCore.cpp
+      WarpCore.h
       WarpSupport.cpp
       WarpSupport.h
       WaveTrackLocation.cpp
