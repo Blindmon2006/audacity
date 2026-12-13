@@ -12,6 +12,9 @@
 
 #include "AudioIO.h"
 
+#include <wx/checkbox.h>
+#include <wx/dialog.h>
+
 #if defined(__WXMAC__)
 #include "CFResources.h"
 #include <wx/textctrl.h>
@@ -178,6 +181,24 @@ public:
             auto audioIO = AudioIO::Get();
             if (audioIO && audioIO->GetNumCaptureChannels() == 0)
                audioIO->KillTails();
+         }
+
+         // Audacity-DAW: Enter toggles a check box in a project window (the
+         // toolbars), as Space does. (In dialogs Enter keeps meaning OK.)
+         if (type == wxEVT_CHAR_HOOK && !key.HasAnyModifiers() &&
+             (key.GetKeyCode() == WXK_RETURN ||
+              key.GetKeyCode() == WXK_NUMPAD_ENTER)) {
+            const auto focus = wxWindow::FindFocus();
+            if (auto box = dynamic_cast<wxCheckBox*>(focus);
+                box && box->IsEnabled() &&
+                !dynamic_cast<wxDialog*>(wxGetTopLevelParent(box))) {
+               box->SetValue(!box->GetValue());
+               wxCommandEvent toggled{ wxEVT_CHECKBOX, box->GetId() };
+               toggled.SetEventObject(box);
+               toggled.SetInt(box->GetValue() ? 1 : 0);
+               box->GetEventHandler()->ProcessEvent(toggled);
+               return Event_Processed;
+            }
          }
 
          if ( !( KeyboardCapture::PreFilter::Call(key) ) )
