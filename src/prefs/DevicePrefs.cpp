@@ -23,6 +23,7 @@ other settings.
 *//********************************************************************/
 #include "DevicePrefs.h"
 #include "AudioIOBase.h"
+#include "AudioIO.h"
 
 #include "IteratorX.h"
 #include "RecordingPrefs.h"
@@ -85,6 +86,10 @@ DevicePrefs::DevicePrefs(wxWindow * parent, wxWindowID winid, AudacityProject* p
 :  PrefsPanel(parent, winid, XO("Audio Settings"))
 , mProject(project)
 {
+   // Audacity-DAW: release the device kept open after playback, so that it
+   // can be examined (and changed) here
+   if (auto audioIO = AudioIO::Get())
+      audioIO->CloseTailStream();
    Populate();
 }
 
@@ -343,6 +348,24 @@ void DevicePrefs::PopulateOrExchange(ShuttleGui & S)
          S.AddUnits(XO("milliseconds"));
       }
       S.EndThreeColumn();
+
+      // Audacity-DAW
+      S.StartMultiColumn(2);
+      {
+         static const std::vector<int> keepOpenValues{ 0, 10, 60, 300, -1 };
+         S.TieNumberAsChoice(
+            XXO("&Keep audio device open after playback (faster start):"),
+            AudioIOKeepDeviceOpen,
+            {
+               XO("No"),
+               XO("10 seconds"),
+               XO("1 minute"),
+               XO("5 minutes"),
+               XO("Always"),
+            },
+            &keepOpenValues);
+      }
+      S.EndMultiColumn();
    }
    S.EndStatic();
 

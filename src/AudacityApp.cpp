@@ -1877,7 +1877,7 @@ void AudacityApp::OnKeyDown(wxKeyEvent &event)
    if(event.GetKeyCode() == WXK_ESCAPE) {
       // Audacity-DAW: Escape stops at once, without ringing effect tails
       if (AudioIO::Get()->GetNumCaptureChannels() == 0)
-         AudioIO::Get()->CloseTailStream();
+         AudioIO::Get()->KillTails();
       // Stop play, including scrub, but not record
       if ( auto project = ::GetActiveProject().lock() ) {
          auto token = ProjectAudioIO::Get( *project ).GetAudioIOToken();

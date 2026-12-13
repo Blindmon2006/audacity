@@ -17,6 +17,7 @@
 #include "AudioIOSequences.h"
 #include "PlaybackSchedule.h" // member variable
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -108,6 +109,10 @@ int audacityAudioCallback(
 
 class AudioIOExt;
 
+//! Audacity-DAW: seconds the audio device stays open after playback, for a
+//! fast and exact start of the next one; 0: close at once; -1: always
+extern AUDIO_IO_API IntSetting AudioIOKeepDeviceOpen;
+
 class AUDIO_IO_API AudioIoCallback /* not final */
    : public AudioIOBase
 {
@@ -189,6 +194,12 @@ public:
    void ServiceTailRequests();
    //! Frees all tails; only while no callback can run
    void FreeTails();
+   //! Callback: hands a bus over to the main thread for deletion
+   void TrashTailBus(std::unique_ptr<TailBus> bus);
+   //! Callback: drops tails on request, and those that have faded
+   void CallbackTidyTails();
+   //! Main thread: deletes what the callback has trashed
+   void CollectTailGarbage();
 
    // Part of the callback
    void CallbackCheckCompletion(
@@ -324,13 +335,39 @@ public:
    //! A callback for the tails only has begun, so no callback touches the
    //! transport any more
    std::atomic<bool> mTailCallbackStarted{ false };
+   //! Counts callbacks
+   std::atomic<unsigned long> mCallbackCounter{ 0 };
    //! The callback found all tails faded away
    std::atomic<bool> mTailsSilent{ false };
    unsigned mTailChannels{ 0 };
    //! Escape: no ringing out
    std::atomic<bool> mKillTails{ false };
-   //! Main thread: the stream kept for tails after the transport stopped
+   //! Main thread: the stream kept open after the transport stopped, for
+   //! ringing tails and for a fast start of the next playback ("idle")
    PaStream *mTailStream{ nullptr };
+   //! Settings of the open stream, to see whether the next playback can
+   //! use the idle stream
+   struct StreamSettings {
+      int device{ -1 };
+      double requestedRate{ 0 };
+      double rate{ 0 };
+      unsigned channels{ 0 };
+      double latencySetting{ -1 };
+      size_t hardwareLatencyFrames{ 0 };
+   };
+   StreamSettings mOpenStreamSettings, mIdleStreamSettings;
+   std::chrono::steady_clock::time_point mIdleSince;
+   //! The current playback uses the idle stream
+   bool mStreamReused{ false };
+   //! The next stream may be the idle one
+   bool mAllowStreamReuse{ false };
+   //! The stream may stay open after this playback
+   bool mMayKeepStreamOpen{ false };
+   //! Main thread → callback: silence all tails now (Escape)
+   std::atomic<bool> mDropTails{ false };
+   //! Callback → main thread: tails to delete
+   std::array<std::atomic<TailBus*>, 32> mTailGarbage;
+   std::vector<std::unique_ptr<TailBus>> mTailOverflow;
    // Temporary buffers, each as large as the playback buffers
    std::vector<SampleBuffer> mScratchBuffers;
    std::vector<float *> mScratchPointers; //!< pointing into mScratchBuffers
@@ -552,8 +589,11 @@ public:
    bool IsTailStopping() const;
    //! Audacity-DAW: stop tails at once and release the device they use
    void CloseTailStream() override;
+   //! Audacity-DAW: silence ringing tails at once (Escape); the device
+   //! stays open
+   void KillTails();
    //! Audacity-DAW: call periodically from the main thread; releases the
-   //! device when the tails have faded
+   //! device after a while without playback
    void ServiceTails();
 
    using PostRecordingAction = std::function<void()>;

@@ -22039,3 +22039,23 @@ msgstr "Clip-&Effekte..."
 #: src/effects/ClipEffectSupport.cpp
 msgid "Apply effects &instantly as clip effects (where possible)"
 msgstr "Effekte so&fort als Clip-Effekte anwenden (wo möglich)"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "&Keep audio device open after playback (faster start):"
+msgstr "Audiogerät nach der Wiedergabe &geöffnet halten (schnellerer Start):"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "10 seconds"
+msgstr "10 Sekunden"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "1 minute"
+msgstr "1 Minute"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "5 minutes"
+msgstr "5 Minuten"
+
+#: src/prefs/DevicePrefs.cpp
+msgid "Always"
+msgstr "Immer"

@@ -177,7 +177,7 @@ public:
              !key.HasAnyModifiers()) {
             auto audioIO = AudioIO::Get();
             if (audioIO && audioIO->GetNumCaptureChannels() == 0)
-               audioIO->CloseTailStream();
+               audioIO->KillTails();
          }
 
          if ( !( KeyboardCapture::PreFilter::Call(key) ) )
