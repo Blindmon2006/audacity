@@ -22059,3 +22059,64 @@ msgstr "5 Minuten"
 #: src/prefs/DevicePrefs.cpp
 msgid "Always"
 msgstr "Immer"
+
+#: src/MusicMode.cpp
+msgid "Music mode: time in bars and beats"
+msgstr "Musik-Modus: Zeit in Takten und Schlägen"
+
+#: src/MusicMode.cpp
+msgid "Audio mode: time in minutes and seconds"
+msgstr "Audio-Modus: Zeit in Minuten und Sekunden"
+
+#: src/MusicMode.cpp
+msgid " - Music Mode"
+msgstr " - Musik-Modus"
+
+#: src/MusicMode.cpp
+msgid "&Music Mode (bars and beats)"
+msgstr "&Musik-Modus (Takte und Schläge)"
+
+#: src/BeatDetection.cpp
+msgid "Please select at least three seconds of music."
+msgstr "Bitte mindestens drei Sekunden Musik auswählen."
+
+#: src/BeatDetection.cpp
+msgid "Detect Beats and Bars"
+msgstr "Schläge und Takte erkennen"
+
+#: src/BeatDetection.cpp
+#, c-format
+msgid "Finding the beats in \"%s\"..."
+msgstr "Suche die Schläge in „%s“ ..."
+
+#: src/BeatDetection.cpp
+msgid "No regular beat was found in the selected audio."
+msgstr "Im ausgewählten Audio wurde kein regelmäßiger Schlag gefunden."
+
+#: src/BeatDetection.cpp
+msgid "Detected beats and bars"
+msgstr "Schläge und Takte erkannt"
+
+#: src/BeatDetection.cpp
+msgid "Detect Beats"
+msgstr "Schläge erkennen"
+
+#: src/BeatDetection.cpp
+#, c-format
+msgid ""
+"%d beats found in %d bars.\n"
+"Tempo: %s BPM on average (from %s to %s BPM).\n"
+"\n"
+"The beats are in the new label track \"%s\". Labels read \"bar.beat\"; the "
+"first beat of each bar also tells the tempo there."
+msgstr ""
+"%d Schläge in %d Takten gefunden.\n"
+"Tempo: im Mittel %s BPM (von %s bis %s BPM).\n"
+"\n"
+"Die Schläge stehen in der neuen Textspur „%s“. Die Textmarken lauten "
+"„Takt.Schlag“; beim ersten Schlag jedes Takts steht zusätzlich das Tempo an "
+"dieser Stelle."
+
+#: src/BeatDetection.cpp
+msgid "Detect &Beats and Bars..."
+msgstr "&Schläge und Takte erkennen..."

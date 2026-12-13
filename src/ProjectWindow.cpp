@@ -9,6 +9,8 @@ Paul Licameli split from AudacityProject.cpp
 **********************************************************************/
 #include "ProjectWindow.h"
 
+#include "MusicMode.h"
+
 #include "ActiveProject.h"
 #include "AllThemeResources.h"
 #include "AudioIO.h"
@@ -1129,7 +1131,9 @@ void ProjectWindow::OnProjectTitleChange(ProjectFileIOMessage message)
       if (!pProject)
          return;
       auto &project = *pProject;
-      const auto &name = ProjectFileIO::Get(project).GetProjectTitle();
+      // Audacity-DAW: the title tells the mode
+      const auto name = ProjectFileIO::Get(project).GetProjectTitle() +
+         ProjectMusicMode::Get(project).TitleSuffix();
       if (name != GetTitle()) {
          SetTitle(name);
          SetName(name); // to make the nvda screen reader read the correct title

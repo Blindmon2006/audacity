@@ -85,6 +85,7 @@ set( SOURCES
       BatchCommandDialog.cpp
       BatchCommandDialog.h
       BatchCommands.cpp
+      BeatDetection.cpp
       BatchCommands.h
       BatchProcessDialog.cpp
       BatchProcessDialog.h
@@ -143,6 +144,8 @@ set( SOURCES
       MenuCreator.cpp
       MenuCreator.h
       MixerBoard.cpp
+      MusicMode.cpp
+      MusicMode.h
       MixerBoard.h
       MouseWheelHandler.cpp
       MovableControl.cpp

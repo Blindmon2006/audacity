@@ -364,8 +364,9 @@ auto ExtraToolsMenu()
          OnEnvelopeTool, AlwaysEnabledFlag, wxT("F2") ),
       Command( wxT("DrawTool"), XXO("&Draw Tool"), OnDrawTool,
          AlwaysEnabledFlag, wxT("F3") ),
+      // Audacity-DAW: F6 switches the music mode
       Command( wxT("MultiTool"), XXO("&Multi Tool"), OnMultiTool,
-         AlwaysEnabledFlag, wxT("F6") ),
+         AlwaysEnabledFlag ),
       Command( wxT("PrevTool"), XXO("&Previous Tool"), OnPrevTool,
          AlwaysEnabledFlag, wxT("A") ),
       Command( wxT("NextTool"), XXO("&Next Tool"), OnNextTool,
