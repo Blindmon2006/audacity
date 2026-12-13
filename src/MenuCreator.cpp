@@ -34,6 +34,7 @@
 #include "ProjectWindows.h"
 #include "AudacityMessageBox.h"
 
+#include <wx/checkbox.h>
 #include <wx/evtloop.h>
 #include <wx/frame.h>
 #include <wx/log.h>
@@ -625,6 +626,11 @@ bool MenuCreator::FilterKeyEvent(
       // in some sub window rather than in the TrackPanel itself.
       // Otherwise they will go to our command handler and if it handles them
       // they will NOT be available to wxWidgets.
+      // Audacity-DAW: Space toggles a focused check box (e.g. in the Time
+      // Signature toolbar) instead of starting playback
+      if (bIntercept && evt.GetKeyCode() == WXK_SPACE &&
+          !evt.HasAnyModifiers() && dynamic_cast<wxCheckBox*>(pWnd))
+         return false;
       if( bIntercept ){
          switch( evt.GetKeyCode() ){
          case WXK_LEFT:

@@ -22190,3 +22190,31 @@ msgstr "Raster für das Angleichen"
 #: src/prefs/ImportExportPrefs.cpp
 msgid "These settings apply only in music mode (View > Music Mode, F6). In audio mode, no tempo is detected on import. They can also be switched in the Time Signature toolbar."
 msgstr "Diese Einstellungen gelten nur im Musik-Modus (Ansicht > Musik-Modus, F6). Im Audio-Modus wird beim Import kein Tempo erkannt. Sie lassen sich auch in der Taktart-Werkzeugleiste umschalten."
+
+#: src/WarpSupport.cpp
+msgid "This works only in music mode. Switch it on with F6 (View > Music Mode)."
+msgstr "Das geht nur im Musik-Modus. Schalte ihn mit F6 ein (Ansicht > Musik-Modus)."
+
+#: src/WarpSupport.cpp
+msgid "Detect Tempo on &Import"
+msgstr "Tempo beim &Import erkennen"
+
+#: src/WarpSupport.cpp
+msgid "Match Tracks to Project &Tempo"
+msgstr "Spuren ans Projekt&tempo angleichen"
+
+#: src/WarpSupport.cpp
+msgid "&Grid for Matching"
+msgstr "&Raster für das Angleichen"
+
+#: src/WarpSupport.cpp
+msgid "&Quarters"
+msgstr "&Viertel"
+
+#: src/WarpSupport.cpp
+msgid "&Eighths"
+msgstr "&Achtel"
+
+#: src/WarpSupport.cpp
+msgid "&Sixteenths"
+msgstr "&Sechzehntel"

@@ -47,6 +47,9 @@ public:
    //! When reading a project: just the values
    void SetQuietly(bool enabled, int subdivision);
 
+   //! Tell the controls that the import setting changed
+   void NotifyImportSettingChanged() { Publish({}); }
+
 private:
    AudacityProject& mProject;
    bool mEnabled { false };

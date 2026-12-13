@@ -9,6 +9,9 @@
 #include "AudacityMessageBox.h"
 #include "BasicUI.h"
 #include "BeatTracker.h"
+#include "CommandContext.h"
+#include "CommonCommandFlags.h"
+#include "MenuRegistry.h"
 #include "MusicMode.h"
 #include "Prefs.h"
 #include "Project.h"
@@ -560,3 +563,80 @@ void SetImportTempoDetection(bool on)
       on ? wxT("MatchIfBeatsAndMeasures") : wxT("DoNothing"));
    gPrefs->Flush();
 }
+
+// Menu commands (View menu), easier with a screen reader than the toolbar
+namespace
+{
+bool CheckMusicMode(AudacityProject& project)
+{
+   if (ProjectMusicMode::Get(project).IsOn())
+      return true;
+   BasicUI::ShowMessageBox(
+      XO("This works only in music mode. Switch it on with F6 (View > Music "
+         "Mode)."));
+   return false;
+}
+
+void OnToggleImportTempo(const CommandContext& context)
+{
+   if (!CheckMusicMode(context.project))
+      return;
+   SetImportTempoDetection(!IsImportTempoDetectionOn());
+   ProjectWarpSettings::Get(context.project).NotifyImportSettingChanged();
+}
+
+void OnToggleWarp(const CommandContext& context)
+{
+   if (!CheckMusicMode(context.project))
+      return;
+   auto& settings = ProjectWarpSettings::Get(context.project);
+   settings.SetEnabled(!settings.IsEnabled());
+}
+
+void SetGrid(const CommandContext& context, int subdivision)
+{
+   if (!CheckMusicMode(context.project))
+      return;
+   ProjectWarpSettings::Get(context.project).SetSubdivision(subdivision);
+}
+
+using namespace MenuRegistry;
+auto Checked(int subdivision)
+{
+   return Options {}.CheckTest([subdivision](const AudacityProject& project) {
+      return ProjectWarpSettings::Get(project).GetSubdivision() == subdivision;
+   });
+}
+
+AttachedItem sAttachment {
+   Section(
+      wxT("MusicFeatures"),
+      Command(
+         wxT("DetectTempoOnImport"), XXO("Detect Tempo on &Import"),
+         OnToggleImportTempo, AlwaysEnabledFlag,
+         Options {}.CheckTest([](const AudacityProject&) {
+            return IsImportTempoDetectionOn();
+         })),
+      Command(
+         wxT("MatchToProjectTempo"), XXO("Match Tracks to Project &Tempo"),
+         OnToggleWarp, AudioIONotBusyFlag(),
+         Options {}.CheckTest([](const AudacityProject& project) {
+            return ProjectWarpSettings::Get(project).IsEnabled();
+         })),
+      Menu(
+         wxT("MatchGrid"), XXO("&Grid for Matching"),
+         Command(
+            wxT("MatchGridQuarters"), XXO("&Quarters"),
+            [](const CommandContext& context) { SetGrid(context, 1); },
+            AudioIONotBusyFlag(), Checked(1)),
+         Command(
+            wxT("MatchGridEighths"), XXO("&Eighths"),
+            [](const CommandContext& context) { SetGrid(context, 2); },
+            AudioIONotBusyFlag(), Checked(2)),
+         Command(
+            wxT("MatchGridSixteenths"), XXO("&Sixteenths"),
+            [](const CommandContext& context) { SetGrid(context, 4); },
+            AudioIONotBusyFlag(), Checked(4)))),
+   { wxT("View/Basic"), { OrderingHint::After, wxT("MusicMode") } }
+};
+} // namespace
