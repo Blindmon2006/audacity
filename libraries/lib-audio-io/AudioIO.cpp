@@ -171,6 +171,81 @@ constexpr double EndTailLead = 2.0;
 constexpr unsigned long TailCrossfade = 256;
 }
 
+//! A tail at the rate of its sequence, converted to the rate of the device
+//! (as the mixer does for the transport)
+struct ResampledTail final : PlayableTail
+{
+   ResampledTail(std::unique_ptr<PlayableTail> source, size_t nChannels,
+      double factor)
+      : mSource{ std::move(source) }, mFactor{ factor }
+      , mIn(nChannels), mFifo(nChannels), mInPointers(nChannels)
+   {
+      for (size_t c = 0; c < nChannels; ++c) {
+         mResamplers.push_back(
+            std::make_unique<Resample>(false, factor, factor));
+         mIn[c].resize(InBlock);
+         mFifo[c].resize(4 * OutSpace);
+      }
+   }
+
+   bool MixInto(float *const *buffers, size_t numSamples) override
+   {
+      const auto nChannels = mResamplers.size();
+      // The resampler wants room for whole blocks of output, so collect its
+      // output in a FIFO and serve the requests from there
+      for (int pass = 0; mFifoLength < numSamples && pass < 256; ++pass) {
+         for (size_t c = 0; c < nChannels; ++c) {
+            std::fill(mIn[c].begin(), mIn[c].end(), 0.0f);
+            mInPointers[c] = mIn[c].data();
+         }
+         if (mSourceAlive)
+            mSourceAlive = mSource->MixInto(mInPointers.data(), InBlock);
+         size_t inPosition = 0;
+         for (int inner = 0; inPosition < InBlock && inner < 64; ++inner) {
+            // Make room at the end of the FIFO
+            if (mFifoStart > 0) {
+               for (auto &fifo : mFifo)
+                  std::copy(fifo.begin() + mFifoStart,
+                     fifo.begin() + mFifoStart + mFifoLength, fifo.begin());
+               mFifoStart = 0;
+            }
+            for (auto &fifo : mFifo)
+               if (fifo.size() < mFifoLength + OutSpace)
+                  fifo.resize(mFifoLength + OutSpace);
+            std::pair<size_t, size_t> result{};
+            for (size_t c = 0; c < nChannels; ++c)
+               result = mResamplers[c]->Process(mFactor,
+                  mIn[c].data() + inPosition, InBlock - inPosition, false,
+                  mFifo[c].data() + mFifoLength,
+                  mFifo[c].size() - mFifoLength);
+            inPosition += result.first;
+            mFifoLength += result.second;
+            if (result.first == 0 && result.second == 0)
+               break;
+         }
+      }
+      const auto n = std::min(numSamples, mFifoLength);
+      for (size_t c = 0; c < nChannels; ++c)
+         for (size_t i = 0; i < n; ++i)
+            buffers[c][i] += mFifo[c][mFifoStart + i];
+      mFifoStart += n;
+      mFifoLength -= n;
+      return mSourceAlive || mFifoLength > 0;
+   }
+
+private:
+   static constexpr size_t InBlock = 1024;
+   static constexpr size_t OutSpace = 8192;
+   std::unique_ptr<PlayableTail> mSource;
+   const double mFactor;
+   std::vector<std::unique_ptr<Resample>> mResamplers;
+   std::vector<std::vector<float>> mIn, mFifo;
+   std::vector<float*> mInPointers;
+   size_t mFifoStart{ 0 };
+   size_t mFifoLength{ 0 };
+   bool mSourceAlive{ true };
+};
+
 struct AudioIoCallback::TailBus
 {
    struct Entry {
@@ -3750,12 +3825,16 @@ void AudioIoCallback::ServiceTailRequests()
    bus->rate = mRate;
    bus->numOut = mNumPlaybackChannels;
    for (const auto &pSequence : mPlaybackSequences) {
-      if (!pSequence || pSequence->GetRate() != mRate ||
-          SequenceShouldBeSilent(*pSequence))
+      if (!pSequence || SequenceShouldBeSilent(*pSequence))
          continue;
       auto tail = pSequence->CreateTail(*time);
       if (!tail)
          continue;
+      // The device may run at another rate than the track (e.g. 48 kHz)
+      const auto seqRate = pSequence->GetRate();
+      if (seqRate > 0 && std::abs(seqRate - mRate) > 1e-6)
+         tail = std::make_unique<ResampledTail>(
+            std::move(tail), pSequence->NChannels(), mRate / seqRate);
       TailBus::Entry entry;
       entry.tail = std::move(tail);
       entry.nChannels = pSequence->NChannels();
