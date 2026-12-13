@@ -367,6 +367,31 @@ public:
    //! Audacity-DAW: non-destructive clip effects
    const ClipEffects &GetClipEffects() const override;
    void SetClipEffects(ClipEffects effects);
+
+   //! Audacity-DAW: matching to the project tempo ("warping"). A warped clip
+   //! is cut into pieces with one stretch ratio each; pieces of a group with
+   //! consecutive indices that touch play as one.
+   std::string GetWarpGroup() const override { return mWarpGroup; }
+   int GetWarpIndex() const override { return mWarpIndex; }
+   void SetWarp(std::string group, int index, double originalClipRatio)
+   {
+      mWarpGroup = std::move(group);
+      mWarpIndex = index;
+      mWarpOriginalRatio = originalClipRatio;
+   }
+   void ClearWarp() { mWarpGroup.clear(); mWarpIndex = -1; mWarpInfo.clear(); }
+   //! The clip's own stretch ratio (without the project tempo) before warping
+   double GetWarpOriginalRatio() const { return mWarpOriginalRatio; }
+   double GetClipStretchRatio() const { return mClipStretchRatio; }
+   //! How to undo the warping (first piece only)
+   const std::string &GetWarpInfo() const { return mWarpInfo; }
+   void SetWarpInfo(std::string info) { mWarpInfo = std::move(info); }
+   //! Beats found in the audio, kept for warping again (any clip)
+   const std::string &GetBeatAnalysis() const { return mBeatAnalysis; }
+   void SetBeatAnalysis(std::string analysis)
+   {
+      mBeatAnalysis = std::move(analysis);
+   }
    int GetCentShift() const override;
    [[nodiscard]] Observer::Subscription
    SubscribeToCentShiftChange(std::function<void(int)> cb) const override;
@@ -958,6 +983,11 @@ private:
    int mCentShift { 0 };
    //! Audacity-DAW
    ClipEffects mClipEffects;
+   std::string mWarpGroup;
+   int mWarpIndex { -1 };
+   double mWarpOriginalRatio { 1.0 };
+   std::string mWarpInfo;
+   std::string mBeatAnalysis;
 
    // Used in GetStretchRatio which computes the factor, by which the sample
    // interval is multiplied, to get a realtime duration.

@@ -20,6 +20,8 @@
 #include "TimeAndPitchInterface.h"
 
 #include <memory>
+#include <utility>
+#include <vector>
 
 class TIME_AND_PITCH_API PrismaTimeAndPitch final : public TimeAndPitchInterface
 {
@@ -32,6 +34,12 @@ public:
    void OnCentShiftChange(int cents) override;
    void OnFormantPreservationChange(bool preserve) override;
 
+   /*! Audacity-DAW: a time ratio that changes along the input (warping to
+    the project tempo). Pairs of input position (in samples from the first
+    one pulled) and the ratio from there on; sorted. Replaces the time ratio
+    of the parameters. Call before the first GetSamples(). */
+   void SetTimeRatioSchedule(std::vector<std::pair<double, double>> schedule);
+
 private:
    struct Engine;
    void Initialize();
@@ -41,4 +49,5 @@ private:
    TimeAndPitchSource &mAudioSource;
    Parameters mParameters;
    std::unique_ptr<Engine> mEngine;
+   std::vector<std::pair<double, double>> mSchedule;
 };

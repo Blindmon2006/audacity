@@ -37,6 +37,8 @@ struct BeatTrackerResult
    std::vector<double> bpm;
    //! The tempo over all (median)
    double medianBpm = 0;
+   //! Times of clear onsets (attacks), also between the beats
+   std::vector<double> onsets;
 };
 
 //! @param progress gets the fraction done; returns false to cancel

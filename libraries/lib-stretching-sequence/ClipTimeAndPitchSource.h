@@ -32,9 +32,13 @@ public:
 
    size_t NChannels() const;
 
+   //! Audacity-DAW: the visible sample read first
+   sampleCount GetStartSample() const { return mStartSample; }
+
 private:
    const ClipInterface& mClip;
    sampleCount mLastReadSample = 0;
+   const sampleCount mStartSample;
    const PlaybackDirection mPlaybackDirection;
    ChannelSampleViews mChannelSampleViews;
 };

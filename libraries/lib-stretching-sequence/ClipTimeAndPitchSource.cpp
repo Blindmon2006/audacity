@@ -21,14 +21,13 @@ sampleCount GetLastReadSample(
    const ClipInterface& clip, double durationToDiscard,
    PlaybackDirection direction)
 {
+   // Audacity-DAW: through the clip's mapping, which may vary (warping)
    if (direction == PlaybackDirection::forward)
-      return sampleCount {
-         clip.GetRate() * durationToDiscard / clip.GetStretchRatio() + .5
-      };
+      return sampleCount { clip.PlayTimeToVisibleSample(durationToDiscard) + .5 };
    else
-      return clip.GetVisibleSampleCount() - sampleCount {
-         clip.GetRate() * durationToDiscard / clip.GetStretchRatio() + .5
-      };
+      return sampleCount { clip.PlayTimeToVisibleSample(
+         clip.GetPlayEndTime() - clip.GetPlayStartTime() - durationToDiscard) +
+         .5 };
 }
 } // namespace
 
@@ -37,6 +36,7 @@ ClipTimeAndPitchSource::ClipTimeAndPitchSource(
    PlaybackDirection direction)
     : mClip { clip }
     , mLastReadSample { GetLastReadSample(clip, durationToDiscard, direction) }
+    , mStartSample { mLastReadSample }
     , mPlaybackDirection { direction }
 {
 }

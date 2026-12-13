@@ -16,6 +16,10 @@
 #include "SampleFormat.h"
 #include "ClipEffects.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 class STRETCHING_SEQUENCE_API ClipTimes
 {
 public:
@@ -68,6 +72,20 @@ public:
    //! Audacity-DAW: non-destructive effects of the clip, in processing order.
    //! Default: none
    virtual const ClipEffects &GetClipEffects() const;
+
+   //! Audacity-DAW: clips matched to the project tempo ("warped") are pieces
+   //! with a group and consecutive indices; touching pieces of a group play
+   //! as one. Default: no group
+   virtual std::string GetWarpGroup() const;
+   virtual int GetWarpIndex() const;
+
+   //! Audacity-DAW: a time ratio that varies along the clip: pairs of visible
+   //! sample position and ratio from there on. Default: none (constant)
+   virtual std::vector<std::pair<double, double>> GetTimeRatioSchedule() const;
+
+   //! Audacity-DAW: the visible sample (fractional) played at `time` seconds
+   //! after the play start. Default: by the constant stretch ratio
+   virtual double PlayTimeToVisibleSample(double time) const;
 };
 
 using ClipConstHolders = std::vector<std::shared_ptr<const ClipInterface>>;

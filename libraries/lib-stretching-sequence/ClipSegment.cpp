@@ -79,6 +79,24 @@ ClipSegment::ClipSegment(
           })
     }
 {
+   // Audacity-DAW: a time ratio varying along the clip (warp chain), from
+   // the first sample read on
+   if (auto schedule = clip.GetTimeRatioSchedule();
+       !schedule.empty() && direction == PlaybackDirection::forward)
+   {
+      const double start = mSource.GetStartSample().as_double();
+      std::vector<std::pair<double, double>> shifted;
+      double current = schedule.front().second;
+      for (const auto& [position, ratio] : schedule)
+         if (position <= start)
+            current = ratio;
+         else
+            shifted.emplace_back(position - start, ratio);
+      shifted.insert(shifted.begin(), { 0.0, current });
+      static_cast<PrismaTimeAndPitch&>(*mStretcher)
+         .SetTimeRatioSchedule(std::move(shifted));
+   }
+
    // Audacity-DAW: clip effects (forward playback only)
    if (direction == PlaybackDirection::forward &&
        AnyActive(clip.GetClipEffects()))

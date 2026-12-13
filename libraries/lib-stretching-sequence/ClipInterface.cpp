@@ -9,3 +9,24 @@ const ClipEffects &ClipInterface::GetClipEffects() const
    static const ClipEffects empty;
    return empty;
 }
+
+std::string ClipInterface::GetWarpGroup() const
+{
+   return {};
+}
+
+int ClipInterface::GetWarpIndex() const
+{
+   return -1;
+}
+
+std::vector<std::pair<double, double>>
+ClipInterface::GetTimeRatioSchedule() const
+{
+   return {};
+}
+
+double ClipInterface::PlayTimeToVisibleSample(double time) const
+{
+   return time * GetRate() / GetStretchRatio();
+}

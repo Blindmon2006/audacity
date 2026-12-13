@@ -240,6 +240,11 @@ WaveClip::WaveClip(
    bool copyCutlines, CreateToken token)
    : mCentShift { orig.mCentShift }
    , mClipEffects { orig.mClipEffects }
+   , mWarpGroup { orig.mWarpGroup }
+   , mWarpIndex { orig.mWarpIndex }
+   , mWarpOriginalRatio { orig.mWarpOriginalRatio }
+   , mWarpInfo { orig.mWarpInfo }
+   , mBeatAnalysis { orig.mBeatAnalysis }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -284,11 +289,13 @@ WaveClip::WaveClip(
    bool copyCutlines, double t0, double t1)
    : mCentShift { orig.mCentShift }
    , mClipEffects { orig.mClipEffects }
+   , mWarpOriginalRatio { orig.mWarpOriginalRatio }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
    , mProjectTempo { orig.mProjectTempo }
 {
+   // Audacity-DAW: a copied part is not part of a warp chain any more
    assert(orig.CountSamples(t0, t1) > 0);
 
    mSequenceOffset = orig.mSequenceOffset;
@@ -957,6 +964,11 @@ static constexpr auto RawAudioTempo_attr = "rawAudioTempo";
 static constexpr auto ClipStretchRatio_attr = "clipStretchRatio";
 static constexpr auto Name_attr = "name";
 static constexpr auto ClipEffects_attr = "clipEffects";
+static constexpr auto WarpGroup_attr = "warpGroup";
+static constexpr auto WarpIndex_attr = "warpIndex";
+static constexpr auto WarpOriginalRatio_attr = "warpOriginalRatio";
+static constexpr auto WarpInfo_attr = "warpInfo";
+static constexpr auto BeatAnalysis_attr = "beatAnalysis";
 
 bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &attrs)
 {
@@ -1024,6 +1036,33 @@ bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &a
             if (value.IsStringView())
                mClipEffects = DecodeClipEffects(
                   wxString(value.ToWString()).ToStdString(wxConvUTF8));
+         }
+         else if (attr == WarpGroup_attr)
+         {
+            if (value.IsStringView())
+               mWarpGroup = wxString(value.ToWString()).ToStdString(wxConvUTF8);
+         }
+         else if (attr == WarpIndex_attr)
+         {
+            long index;
+            if (value.TryGet(index))
+               mWarpIndex = static_cast<int>(index);
+         }
+         else if (attr == WarpOriginalRatio_attr)
+         {
+            if (value.TryGet(dblValue) && dblValue > 0)
+               mWarpOriginalRatio = dblValue;
+         }
+         else if (attr == WarpInfo_attr)
+         {
+            if (value.IsStringView())
+               mWarpInfo = wxString(value.ToWString()).ToStdString(wxConvUTF8);
+         }
+         else if (attr == BeatAnalysis_attr)
+         {
+            if (value.IsStringView())
+               mBeatAnalysis =
+                  wxString(value.ToWString()).ToStdString(wxConvUTF8);
          }
          else if (Attachments::FindIf(
             [&](WaveClipListener &listener){
@@ -1106,6 +1145,16 @@ void WaveClip::WriteXML(size_t ii, XMLWriter &xmlFile) const
    if (!mClipEffects.empty())
       xmlFile.WriteAttr(ClipEffects_attr,
          wxString::FromUTF8(EncodeClipEffects(mClipEffects)));
+   if (!mWarpGroup.empty())
+   {
+      xmlFile.WriteAttr(WarpGroup_attr, wxString::FromUTF8(mWarpGroup));
+      xmlFile.WriteAttr(WarpIndex_attr, mWarpIndex);
+      xmlFile.WriteAttr(WarpOriginalRatio_attr, mWarpOriginalRatio, 12);
+   }
+   if (!mWarpInfo.empty())
+      xmlFile.WriteAttr(WarpInfo_attr, wxString::FromUTF8(mWarpInfo));
+   if (!mBeatAnalysis.empty())
+      xmlFile.WriteAttr(BeatAnalysis_attr, wxString::FromUTF8(mBeatAnalysis));
    Attachments::ForEach([&](const WaveClipListener &listener){
       listener.WriteXMLAttributes(xmlFile);
    });

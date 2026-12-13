@@ -104,7 +104,8 @@ EnumSetting<bool> ImportExportPrefs::MusicFileImportSetting {
       EnumValueSymbol { wxT("Ask"), XXO("&Ask me each time") },
       EnumValueSymbol { wxT("No"), XXO("Do &nothing") },
    },
-   1,
+   // Audacity-DAW: on by default; it works only in music mode anyway
+   0,
    { false, true, false },
    wxT("/FileFormats/MusicFileImportSetting"),
 };
@@ -148,6 +149,11 @@ void ImportExportPrefs::PopulateOrExchange(ShuttleGui & S)
 
    S.StartStatic(XO("Music Imports"));
    {
+      // Audacity-DAW
+      S.AddFixedText(XO(
+         "These settings apply only in music mode (View > Music Mode, F6). "
+         "In audio mode, no tempo is detected on import. They can also be "
+         "switched in the Time Signature toolbar."));
       S.StartStatic(XO("When importing a music loop into an empty project, Audacity will:"));
       {
 #if defined(__WXMAC__)

@@ -79,6 +79,44 @@ struct PrismaTimeAndPitch::Engine
    }
 
    double Alpha() const { return mTimeRatio * mPitchRatio; }
+
+   //! Audacity-DAW: time ratio varying along the input (warping): from
+   //! each input position on, the given ratio
+   void SetSchedule(std::vector<std::pair<double, double>> schedule)
+   {
+      mSchedule = std::move(schedule);
+   }
+
+   double TimeRatioAt(double x) const
+   {
+      if (mSchedule.empty())
+         return mTimeRatio;
+      // The last entry starting at or before x (the first one also before)
+      auto it = std::upper_bound(mSchedule.begin(), mSchedule.end(), x,
+         [](double value, const auto &entry){ return value < entry.first; });
+      if (it != mSchedule.begin())
+         --it;
+      return it->second;
+   }
+
+   double AlphaAt(double x) const { return TimeRatioAt(x) * mPitchRatio; }
+
+   //! Integral of alpha from a to b (a <= b)
+   double IntegrateAlpha(double a, double b) const
+   {
+      if (mSchedule.empty() || b <= a)
+         return Alpha() * (b - a);
+      double sum = 0;
+      double x = a;
+      while (x < b) {
+         auto it = std::upper_bound(mSchedule.begin(), mSchedule.end(), x,
+            [](double value, const auto &entry){ return value < entry.first; });
+         const double next = it == mSchedule.end() ? b : std::min(b, it->first);
+         sum += AlphaAt(x) * (next - x);
+         x = next;
+      }
+      return sum;
+   }
    double Scale() const { return mPreserve ? mPitchRatio : 1.0; }
 
    void Produce(float *const *output, size_t count)
@@ -136,6 +174,8 @@ private:
 
    struct Region {
       double a0, a1, d0;
+      //! The attack, and its position in the output
+      double centre, sCentre;
       bool started{ false };
    };
 
@@ -257,10 +297,10 @@ private:
 
    void PlanRegions(double a, int hop)
    {
-      const double alpha = Alpha();
       while (!mAttacks.empty() &&
              mAttacks.front() - (WarpRadius + Transition + hop) <= a) {
          const double o = mAttacks.front();
+         const double alpha = AlphaAt(o);
          mAttacks.pop_front();
          const double gapBefore = o - mPreviousAttack;
          mPreviousAttack = o;
@@ -271,7 +311,12 @@ private:
             0.45 * std::min(alpha, 1.0) * std::min(gapBefore, gapAfter));
          if (r < 64 || o - r <= a)
             continue;
-         mRegions.push_back({ o - r, o + r, (alpha - 1.0) * r });
+         // Slope 1 through the ideal position of the attack. (With a time
+         // ratio that changes, the ideal is the integral of alpha)
+         const double sCentre = mIdeal + IntegrateAlpha(mPreviousA, o);
+         const double d0 =
+            (sCentre - r) - (mIdeal + IntegrateAlpha(mPreviousA, o - r));
+         mRegions.push_back({ o - r, o + r, d0, o, sCentre });
       }
    }
 
@@ -284,15 +329,14 @@ private:
          mPreviousA = a;
          return mPreviousS = mIdeal = mDebt = 0.0;
       }
-      const double alpha = Alpha();
       const double step = a - mPreviousA;
-      const double ideal = mIdeal + alpha * step;
+      const double ideal = mIdeal + IntegrateAlpha(mPreviousA, a);
       while (!mRegions.empty() && mRegions.front().a1 < a)
          mRegions.pop_front();
       double debt;
       if (!mRegions.empty() && mRegions.front().a0 <= a) {
          auto &region = mRegions.front();
-         debt = region.d0 + (1.0 - alpha) * (a - region.a0);
+         debt = region.sCentre + (a - region.centre) - ideal;
          inRegion = true;
          regionStart = !region.started;
          region.started = true;
@@ -305,8 +349,8 @@ private:
       else
          debt = mDebt * std::max(0.0, 1.0 - step / Transition);
       double s = ideal + debt;
-      s = std::clamp(s, mPreviousS + 0.25 * alpha * step,
-         mPreviousS + 4.0 * alpha * step);
+      s = std::clamp(s, mPreviousS + 0.25 * (ideal - mIdeal),
+         mPreviousS + 4.0 * (ideal - mIdeal));
       mDebt = s - ideal;
       mIdeal = ideal;
       mPreviousA = a;
@@ -320,7 +364,7 @@ private:
    {
       EnsureInput(centre + mLookahead);
       RunOnsets();
-      const int hop = AnalysisHop(Alpha());
+      const int hop = AnalysisHop(AlphaAt(double(centre)));
       PlanRegions(double(centre), hop);
       frame.centre = centre;
       frame.position = static_cast<long long>(std::nearbyint(
@@ -415,7 +459,7 @@ private:
    {
       mStarted = true;
       Analyse(0, mCurrent);
-      Analyse(AnalysisHop(Alpha()), mNext);
+      Analyse(AnalysisHop(AlphaAt(0.0)), mNext);
    }
 
    void SynthesiseNext()
@@ -499,7 +543,8 @@ private:
       std::swap(mPrevious, mCurrent);
       std::swap(mCurrent, mNext);
       ++mFrameCount;
-      Analyse(mCurrent.centre + AnalysisHop(Alpha()), mNext);
+      Analyse(mCurrent.centre +
+         AnalysisHop(AlphaAt(double(mCurrent.centre))), mNext);
 
       // Everything before the position of the frame now current is final
       Flush(mCurrent.position);
@@ -560,6 +605,7 @@ private:
 
    // Ratios
    double mTimeRatio{ 1.0 }, mPitchRatio{ 1.0 };
+   std::vector<std::pair<double, double>> mSchedule;
    bool mPreserve{ false };
 
    // Input
@@ -645,7 +691,21 @@ void PrismaTimeAndPitch::Initialize()
       return;
    engine->SetRatios(mParameters.timeRatio, mParameters.pitchRatio,
       mParameters.preserveFormants);
+   engine->SetSchedule(mSchedule);
    mEngine = std::move(engine);
+}
+
+void PrismaTimeAndPitch::SetTimeRatioSchedule(
+   std::vector<std::pair<double, double>> schedule)
+{
+   mSchedule = std::move(schedule);
+   const bool varies = std::any_of(mSchedule.begin(), mSchedule.end(),
+      [](const auto &entry){
+         return !TimeAndPitchInterface::IsPassThroughMode(entry.second); });
+   if (!mEngine && varies)
+      Initialize();
+   else if (mEngine)
+      mEngine->SetSchedule(mSchedule);
 }
 
 void PrismaTimeAndPitch::GetSamples(float *const *output, size_t outputLen)

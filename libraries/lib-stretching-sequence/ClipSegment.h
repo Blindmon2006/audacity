@@ -42,7 +42,17 @@ public:
    std::unique_ptr<AudioSegmentTail> TakeTail() override;
    std::unique_ptr<AudioSegmentTail> Cut() override;
 
+   //! Audacity-DAW: keep a clip alive that only this segment refers to (a
+   //! warp chain)
+   void KeepAlive(std::shared_ptr<const ClipInterface> clip)
+   {
+      mKeepAlive = std::move(clip);
+   }
+
 private:
+   //! Destroyed last
+   std::shared_ptr<const ClipInterface> mKeepAlive;
+
    void ApplyPendingChanges();
    void ReadStretched(float* const* buffers, size_t numSamples);
    void RunPreroll();

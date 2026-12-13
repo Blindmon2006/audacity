@@ -21,6 +21,8 @@
 
 #include "Observer.h"
 
+class wxCheckBox;
+class wxChoice;
 class wxComboBox;
 class wxSizeEvent;
 class SpinControl;
@@ -69,6 +71,15 @@ class TimeSignatureToolBar final : public ToolBar
    wxWeakRef<SpinControl> mTempoControl;
    wxWeakRef<SpinControl> mUpperSignatureControl;
    wxWeakRef<wxComboBox> mLowerSignatureControl;
+
+   // Audacity-DAW: music features, only in music mode
+   void UpdateMusicControls();
+   Observer::Subscription mMusicModeSubscription;
+   Observer::Subscription mWarpSettingsSubscription;
+   wxWeakRef<wxCheckBox> mImportTempoBox;
+   wxWeakRef<wxCheckBox> mWarpBox;
+   wxWeakRef<wxChoice> mWarpGridChoice;
+   bool mAudioBusy { false };
 
  public:
     

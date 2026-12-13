@@ -5,6 +5,8 @@ Library for Music Information Retrieval (MIR) algorithms.
 set( SOURCES
    BeatTracker.cpp
    BeatTracker.h
+   WarpPlanner.cpp
+   WarpPlanner.h
    DecimatingMirAudioReader.cpp
    DecimatingMirAudioReader.h
    GetMeterUsingTatumQuantizationFit.cpp

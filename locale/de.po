@@ -22120,3 +22120,73 @@ msgstr ""
 #: src/BeatDetection.cpp
 msgid "Detect &Beats and Bars..."
 msgstr "&Schläge und Takte erkennen..."
+
+#: src/WarpSupport.cpp
+msgid "Match to Project Tempo"
+msgstr "Ans Projekttempo angleichen"
+
+#: src/WarpSupport.cpp
+msgid "Finding the beats..."
+msgstr "Suche die Schläge ..."
+
+#: src/WarpSupport.cpp
+#, c-format
+msgid "Clip %d of %d: \"%s\""
+msgstr "Clip %d von %d: „%s“"
+
+#: src/WarpSupport.cpp
+#, c-format
+msgid "%d clip(s) had no regular beat (or were shorter than three seconds) and were left as they are."
+msgstr "%d Clip(s) hatten keinen regelmäßigen Schlag (oder waren kürzer als drei Sekunden) und bleiben unverändert."
+
+#: src/WarpSupport.cpp
+msgid "Matched tracks to the project tempo"
+msgstr "Spuren ans Projekttempo angeglichen"
+
+#: src/WarpSupport.cpp
+msgid "Tracks no longer matched to the project tempo"
+msgstr "Spuren nicht mehr ans Projekttempo angeglichen"
+
+#: src/WarpSupport.cpp
+msgid "Match to Tempo"
+msgstr "Tempo angleichen"
+
+#: src/WarpSupport.cpp
+msgid "Changed the grid for matching to the tempo"
+msgstr "Raster für das Angleichen geändert"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Detect tempo on &import"
+msgstr "Tempo beim &Import erkennen"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Detect tempo on import (music mode)"
+msgstr "Tempo beim Import erkennen (Musik-Modus)"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Match tracks to project &tempo"
+msgstr "Spuren ans Projekt&tempo angleichen"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Match tracks to project tempo (music mode)"
+msgstr "Spuren ans Projekttempo angleichen (Musik-Modus)"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Quarters"
+msgstr "Viertel"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Eighths"
+msgstr "Achtel"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Sixteenths"
+msgstr "Sechzehntel"
+
+#: src/toolbars/TimeSignatureToolBar.cpp
+msgid "Grid for matching to the tempo"
+msgstr "Raster für das Angleichen"
+
+#: src/prefs/ImportExportPrefs.cpp
+msgid "These settings apply only in music mode (View > Music Mode, F6). In audio mode, no tempo is detected on import. They can also be switched in the Time Signature toolbar."
+msgstr "Diese Einstellungen gelten nur im Musik-Modus (Ansicht > Musik-Modus, F6). Im Audio-Modus wird beim Import kein Tempo erkannt. Sie lassen sich auch in der Taktart-Werkzeugleiste umschalten."

@@ -473,6 +473,31 @@ BeatTrackerResult TrackBeats(
    for (size_t i = 1; i < times.size(); ++i)
       times[i] = std::max(times[i], times[i - 1] + 0.05);
 
+   // Clear onsets: local maxima (within 40 ms) of the onset strength
+   {
+      const auto reach =
+         std::max<long long>(1, std::llround(frameRate * 0.04));
+      const long long n = static_cast<long long>(odf.size());
+      for (long long i = 1; i + 1 < n; ++i)
+      {
+         if (odf[i] < 1.5f)
+            continue;
+         bool isMax = true;
+         for (long long j = std::max(0LL, i - reach);
+              j <= std::min(n - 1, i + reach) && isMax; ++j)
+            if (odf[j] > odf[i] || (odf[j] == odf[i] && j < i))
+               isMax = false;
+         if (!isMax)
+            continue;
+         const double y0 = odf[i - 1], y1 = odf[i], y2 = odf[i + 1];
+         const double denominator = y0 - 2 * y1 + y2;
+         const double offset =
+            denominator < 0 ? 0.5 * (y0 - y2) / denominator : 0.0;
+         result.onsets.push_back(
+            (i + std::clamp(offset, -0.5, 0.5) + OnsetOffset) / frameRate);
+      }
+   }
+
    // The "one": where the harmony changes most from bar to bar, and the
    // bass onsets are strongest
    const int perBar = std::max(1, options.beatsPerBar);

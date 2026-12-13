@@ -16,6 +16,8 @@
 
 #include <wx/sizer.h>
 #include <wx/spinctrl.h>
+#include <wx/checkbox.h>
+#include <wx/choice.h>
 #include <wx/combobox.h>
 
 #include "ToolManager.h"
@@ -32,6 +34,8 @@
 #include "AudioIO.h"
 
 #include "ProjectTimeSignature.h"
+#include "MusicMode.h"
+#include "WarpSupport.h"
 #include "wxArrayStringEx.h"
 
 #include "ProjectHistory.h"
@@ -71,6 +75,10 @@ TimeSignatureToolBar::TimeSignatureToolBar(AudacityProject& project)
                      wxString::Format("%d", settings.newLowerTimeSignature));
             }))
     , mPlaybackStateChangedSubscription(AudioIO::Get()->Subscribe(*this, &TimeSignatureToolBar::OnAudioIOEvent))
+    , mMusicModeSubscription(ProjectMusicMode::Get(mProject).Subscribe(
+         [this](bool) { UpdateMusicControls(); }))
+    , mWarpSettingsSubscription(ProjectWarpSettings::Get(mProject).Subscribe(
+         [this](auto) { UpdateMusicControls(); }))
 {
 }
 
@@ -200,7 +208,55 @@ void TimeSignatureToolBar::Populate()
             XO("Lower Time Signature Changed"), UndoPush::CONSOLIDATE);
       });
 
+   // Audacity-DAW: music features
+   {
+      auto musicSizer = safenew wxBoxSizer(wxVERTICAL);
+      Add(musicSizer, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 5);
+
+      mImportTempoBox = safenew wxCheckBox(
+         this, wxID_ANY, XO("Detect tempo on &import").Translation());
+      mImportTempoBox->SetName(
+         XO("Detect tempo on import (music mode)").Translation());
+      musicSizer->Add(mImportTempoBox, 0, wxBOTTOM, 2);
+
+      auto warpSizer = safenew wxBoxSizer(wxHORIZONTAL);
+      musicSizer->Add(warpSizer, 0);
+      mWarpBox = safenew wxCheckBox(
+         this, wxID_ANY, XO("Match tracks to project &tempo").Translation());
+      mWarpBox->SetName(
+         XO("Match tracks to project tempo (music mode)").Translation());
+      warpSizer->Add(mWarpBox, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5);
+
+      mWarpGridChoice = safenew wxChoice(this, wxID_ANY);
+      mWarpGridChoice->Append(XO("Quarters").Translation());
+      mWarpGridChoice->Append(XO("Eighths").Translation());
+      mWarpGridChoice->Append(XO("Sixteenths").Translation());
+      mWarpGridChoice->SetName(
+         XO("Grid for matching to the tempo").Translation());
+      warpSizer->Add(mWarpGridChoice, 0, wxALIGN_CENTER_VERTICAL);
+
+      mImportTempoBox->Bind(wxEVT_CHECKBOX, [this](auto&) {
+         SetImportTempoDetection(mImportTempoBox->GetValue());
+      });
+      mWarpBox->Bind(wxEVT_CHECKBOX, [this](auto&) {
+         ProjectWarpSettings::Get(mProject).SetEnabled(mWarpBox->GetValue());
+         UpdateMusicControls();
+      });
+      mWarpGridChoice->Bind(wxEVT_CHOICE, [this](auto&) {
+         static const int subdivisions[] = { 1, 2, 4 };
+         const auto selection = mWarpGridChoice->GetSelection();
+         if (selection >= 0 && selection < 3)
+            ProjectWarpSettings::Get(mProject).SetSubdivision(
+               subdivisions[selection]);
+         UpdateMusicControls();
+      });
+      UpdateMusicControls();
+   }
+
 #if wxUSE_ACCESSIBILITY
+   mImportTempoBox->SetAccessible(safenew WindowAccessible(mImportTempoBox));
+   mWarpBox->SetAccessible(safenew WindowAccessible(mWarpBox));
+   mWarpGridChoice->SetAccessible(safenew WindowAccessible(mWarpGridChoice));
    mTempoControl->SetAccessible(safenew WindowAccessible(mTempoControl));
    mUpperSignatureControl->SetAccessible(
       safenew WindowAccessible(mUpperSignatureControl));
@@ -215,6 +271,8 @@ void TimeSignatureToolBar::Populate()
 
 void TimeSignatureToolBar::UpdatePrefs()
 {
+   // Audacity-DAW: the import setting may have changed in Preferences
+   UpdateMusicControls();
    // Set label to pull in language change
    SetLabel(XO("Time Signature"));
 
@@ -225,6 +283,29 @@ void TimeSignatureToolBar::UpdatePrefs()
 
 void TimeSignatureToolBar::RegenerateTooltips()
 {
+}
+
+void TimeSignatureToolBar::UpdateMusicControls()
+{
+   const bool music = ProjectMusicMode::Get(mProject).IsOn();
+   const auto& warp = ProjectWarpSettings::Get(mProject);
+   if (mImportTempoBox)
+   {
+      mImportTempoBox->SetValue(IsImportTempoDetectionOn());
+      mImportTempoBox->Enable(music);
+   }
+   if (mWarpBox)
+   {
+      mWarpBox->SetValue(warp.IsEnabled());
+      mWarpBox->Enable(music && !mAudioBusy);
+   }
+   if (mWarpGridChoice)
+   {
+      const auto subdivision = warp.GetSubdivision();
+      mWarpGridChoice->SetSelection(
+         subdivision == 4 ? 2 : subdivision == 2 ? 1 : 0);
+      mWarpGridChoice->Enable(music && !mAudioBusy);
+   }
 }
 
 void TimeSignatureToolBar::OnSize(wxSizeEvent& evt)
@@ -243,6 +324,9 @@ void TimeSignatureToolBar::OnAudioIOEvent(const AudioIOEvent& event)
       {
          if(mTempoControl)
             mTempoControl->Enable(!event.on);
+         // Audacity-DAW: no warping while audio plays
+         mAudioBusy = event.on;
+         UpdateMusicControls();
       } break;
    default: break;
    }

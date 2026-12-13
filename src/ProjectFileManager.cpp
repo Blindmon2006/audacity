@@ -61,6 +61,8 @@ Paul Licameli split from AudacityProject.cpp
 #include "XMLFileReader.h"
 #include "import/ImportStreamDialog.h"
 #include "prefs/ImportExportPrefs.h"
+#include "MusicMode.h"
+#include "WarpSupport.h"
 #include "widgets/FileHistory.h"
 #include "widgets/UnwritableLocationErrorDialog.h"
 #include "widgets/Warning.h"
@@ -1367,12 +1369,14 @@ bool ProjectFileManager::Import(wxArrayString fileNames, bool addToHistory)
    const auto isBeatsAndMeasures = AdornedRulerPanel::Get(mProject).GetTimeDisplayMode() ==
           TimeDisplayMode::BeatsAndMeasures;
 
+   // Audacity-DAW: only in music mode
    const auto doTempoDetection =
-      projectIsEmpty ?
+      ProjectMusicMode::Get(mProject).IsOn() &&
+      (projectIsEmpty ?
          ImportExportPrefs::MusicFileImportSetting.Read() != wxString { "No" } :
          existingProjectPrefs == wxString { "Match" } ||
             (existingProjectPrefs == wxString { "MatchIfBeatsAndMeasures" } &&
-             isBeatsAndMeasures);
+             isBeatsAndMeasures));
 
    auto& pfm = ProjectFileManager::Get(mProject);
    const std::vector<wxString> fNameVector { fileNames.begin(),
@@ -1383,6 +1387,9 @@ bool ProjectFileManager::Import(wxArrayString fileNames, bool addToHistory)
          pfm.ImportWithoutTempoDetection(fNameVector, addToHistory);
    if (!success)
       return false;
+
+   // Audacity-DAW: match the new audio to the project tempo, if that is on
+   ProjectWarpSettings::Get(mProject).WarpNewClips();
 
    // Last track in the project is the one that was just added. Use it for
    // focus, etc.
