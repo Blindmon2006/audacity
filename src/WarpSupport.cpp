@@ -97,10 +97,21 @@ bool WarpClips(
          return false;
       if (outcome == WarpCore::Outcome::NotRhythmic || !tempo)
       {
-         report.push_back(
-            XO("\"%s\": no regular beat found (for example speech, or "
-               "shorter than three seconds); left as it is.")
-               .Format(name));
+         if (WarpCore::VisibleDuration(*clip) < 3.0)
+            report.push_back(
+               XO("\"%s\": shorter than three seconds; left as it is.")
+                  .Format(name));
+         else
+            report.push_back(
+               XO("\"%s\": no regular beat found (for example speech): "
+                  "certainty of the beat detection %s, at least %s needed; "
+                  "left as it is.")
+                  .Format(
+                     name,
+                     Internat::ToDisplayString(
+                        tempo ? tempo->confidence : 0.0, 2),
+                     Internat::ToDisplayString(
+                        WarpCore::MinConfidenceToWarp, 2)));
          continue;
       }
       int pieces = 0;

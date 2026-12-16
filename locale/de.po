@@ -22284,3 +22284,11 @@ msgstr "Sechzehntel"
 
 msgid "eighths"
 msgstr "Achtel"
+
+#, c-format
+msgid "\"%s\": shorter than three seconds; left as it is."
+msgstr "„%s“: kürzer als drei Sekunden; unverändert gelassen."
+
+#, c-format
+msgid "\"%s\": no regular beat found (for example speech): certainty of the beat detection %s, at least %s needed; left as it is."
+msgstr "„%s“: kein gleichmäßiger Schlag gefunden (zum Beispiel Sprache): Sicherheit der Schlagerkennung %s, nötig sind mindestens %s; unverändert gelassen."

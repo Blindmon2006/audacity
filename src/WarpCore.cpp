@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <locale>
 #include <map>
 #include <random>
 #include <sstream>
@@ -37,6 +38,26 @@ struct Analysis
    std::vector<double> onsets;
 };
 
+// Numbers are always written and read with a dot, whatever the language:
+// Audacity sets the C locale to the user's language, where std::atof reads
+// "0.65" as 0 (German) -- which made every clip look as if it had no beat
+template <typename T> T ParseNumber(const std::string& text)
+{
+   std::istringstream in { text };
+   in.imbue(std::locale::classic());
+   T value {};
+   in >> value;
+   return in.fail() ? T {} : value;
+}
+
+std::ostringstream MakeWriter(int precision)
+{
+   std::ostringstream out;
+   out.imbue(std::locale::classic());
+   out.precision(precision);
+   return out;
+}
+
 template <typename T> void WriteList(std::ostream& out, const std::vector<T>& v)
 {
    for (size_t i = 0; i < v.size(); ++i)
@@ -45,8 +66,7 @@ template <typename T> void WriteList(std::ostream& out, const std::vector<T>& v)
 
 std::string Encode(const Analysis& a)
 {
-   std::ostringstream out;
-   out.precision(9);
+   auto out = MakeWriter(9);
    out << "v2|" << a.from << '|' << a.to << '|' << a.bpm << '|'
        << a.confidence << '|';
    WriteList(out, a.beats);
@@ -66,6 +86,7 @@ template <typename T> std::vector<T> ParseList(const std::string& text)
       if (!item.empty())
       {
          std::istringstream value { item };
+         value.imbue(std::locale::classic());
          T v {};
          if (value >> v)
             result.push_back(v);
@@ -93,10 +114,10 @@ bool Decode(const std::string& text, Analysis& a)
    const auto parts = Split(text, '|');
    if (parts.size() != 8 || parts[0] != "v2")
       return false;
-   a.from = std::atof(parts[1].c_str());
-   a.to = std::atof(parts[2].c_str());
-   a.bpm = std::atof(parts[3].c_str());
-   a.confidence = std::atof(parts[4].c_str());
+   a.from = ParseNumber<double>(parts[1]);
+   a.to = ParseNumber<double>(parts[2]);
+   a.bpm = ParseNumber<double>(parts[3]);
+   a.confidence = ParseNumber<double>(parts[4]);
    a.beats = ParseList<double>(parts[5]);
    a.beatInBar = ParseList<int>(parts[6]);
    a.onsets = ParseList<double>(parts[7]);
@@ -114,8 +135,7 @@ struct WarpInfo
 
 std::string Encode(const WarpInfo& info)
 {
-   std::ostringstream out;
-   out.precision(12);
+   auto out = MakeWriter(12);
    out << "v1|" << info.originalStart << '|' << info.visibleSamples << '|'
        << info.tempo << '|' << info.chainStart;
    return out.str();
@@ -126,10 +146,10 @@ bool Decode(const std::string& text, WarpInfo& info)
    const auto parts = Split(text, '|');
    if (parts.size() != 5 || parts[0] != "v1")
       return false;
-   info.originalStart = std::atof(parts[1].c_str());
-   info.visibleSamples = std::atof(parts[2].c_str());
-   info.tempo = std::atof(parts[3].c_str());
-   info.chainStart = std::atof(parts[4].c_str());
+   info.originalStart = ParseNumber<double>(parts[1]);
+   info.visibleSamples = ParseNumber<double>(parts[2]);
+   info.tempo = ParseNumber<double>(parts[3]);
+   info.chainStart = ParseNumber<double>(parts[4]);
    return info.tempo > 0;
 }
 
