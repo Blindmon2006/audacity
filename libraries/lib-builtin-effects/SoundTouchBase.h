@@ -50,6 +50,15 @@ protected:
                               const TimeWarper &warper,
                               bool preserveLength);
 
+   //! Audacity-DAW: as ProcessWithTimeWarper (labels, note tracks and
+   //! sync-locked tracks follow the warper), but each selected wave track
+   //! with clips is changed by the given function.
+   //! @param renderStretched whether clips with a stretch or pitch in the
+   //! selection are rendered first
+   using WaveTrackProcessor = std::function<bool(WaveTrack &track, int index)>;
+   bool ProcessTracksWithTimeWarper(const TimeWarper &warper,
+      bool renderStretched, const WaveTrackProcessor &processor);
+
 private:
    bool ProcessLabelTrack(LabelTrack *track, const TimeWarper &warper);
 #ifdef USE_MIDI

@@ -196,8 +196,6 @@ std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
       {
          mUseSBSMSCheckBox = S.Id(ID_HighQuality)
             .Validator<wxGenericValidator>(&mUseSBSMS)
-            // Audacity-DAW: applied at once as a clip effect, so no longer
-            // "slow"
             .AddCheckBox(XXO("&Use high quality stretching"), mUseSBSMS);
       }
       S.EndMultiColumn();
@@ -209,9 +207,9 @@ std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
          {
             using PitchShiftEngines::Engine;
             TranslatableStrings engines{
-               /* i18n-hint: name of the pitch shifting method that was
-                  developed for this version of Audacity; "Prisma" is a name */
-               XO("Prisma (own engine)"),
+               /* i18n-hint: name of the stretching method that was
+                  developed for this version of Audacity; a name */
+               XO("Prisma"),
                /* i18n-hint: name of a pitch shifting method */
                XO("Rubber Band R3"),
                /* i18n-hint: name of a pitch shifting method */

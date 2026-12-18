@@ -20,9 +20,11 @@
 #include "ChangeTempoBase.h"
 #include "StatefulEffectUIServices.h"
 #include <wx/weakref.h>
+#include <vector>
 
 class wxSlider;
 class wxCheckBox;
+class wxChoice;
 class wxTextCtrl;
 class ShuttleGui;
 
@@ -46,6 +48,8 @@ private:
    void OnText_FromBPM(wxCommandEvent & evt);
    void OnText_ToBPM(wxCommandEvent & evt);
    void OnText_ToLength(wxCommandEvent & evt);
+   void OnHighQuality(wxCommandEvent & evt);
+   void UpdateHighQualityOptions();
 
    // helper fns
    void Update_Text_PercentChange(); // Update control per current m_PercentChange.
@@ -63,9 +67,11 @@ private:
    wxTextCtrl *	m_pTextCtrl_FromLength;
    wxTextCtrl *	m_pTextCtrl_ToLength;
 
-#if USE_SBSMS
-   wxCheckBox *   mUseSBSMSCheckBox;
-#endif
+   wxCheckBox *   mUseSBSMSCheckBox{};
+   // Audacity-DAW: engine choice, shown with high quality stretching
+   wxWindow *     mHighQualityPanel{};
+   wxChoice *     mEngineChoice{};
+   std::vector<int> mEngineValues;
 };
 
 #endif // __AUDACITY_EFFECT_CHANGETEMPO__

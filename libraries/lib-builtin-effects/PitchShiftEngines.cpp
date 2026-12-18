@@ -265,4 +265,136 @@ bool Process(Engine engine, double sampleRate, Channels &channels,
    }
 }
 
+
+namespace {
+
+bool StretchRubberBand(double sampleRate, Channels &channels,
+   size_t outputLength, const ProgressCallback &progress, bool finer)
+{
+   using RubberBand::RubberBandStretcher;
+   const size_t nChannels = channels.size();
+   const size_t length = channels[0].size();
+   RubberBandStretcher::Options options =
+      RubberBandStretcher::OptionProcessOffline |
+      (finer ? RubberBandStretcher::OptionEngineFiner
+             : RubberBandStretcher::OptionEngineFaster);
+   if (nChannels == 2)
+      options |= RubberBandStretcher::OptionChannelsTogether;
+   RubberBandStretcher stretcher(
+      static_cast<size_t>(std::lround(sampleRate)), nChannels, options,
+      static_cast<double>(outputLength) / length, 1.0);
+   stretcher.setExpectedInputDuration(length);
+   stretcher.setMaxProcessSize(BlockSize);
+
+   for (size_t pos = 0; pos < length; pos += BlockSize) {
+      const size_t count = std::min(BlockSize, length - pos);
+      const auto inputs = Pointers(channels, pos);
+      stretcher.study(inputs.data(), count, pos + count >= length);
+      if (progress && progress(0.25 * (pos + count) / length))
+         return false;
+   }
+   Channels output(nChannels, std::vector<float>(outputLength, 0.0f));
+   size_t written = 0;
+   const auto retrieve = [&] {
+      while (true) {
+         const int available = stretcher.available();
+         if (available <= 0 || written >= outputLength)
+            return available;
+         const size_t count = std::min<size_t>(
+            available, std::min(BlockSize, outputLength - written));
+         const auto outputs = Pointers(output, written);
+         written += stretcher.retrieve(outputs.data(), count);
+      }
+   };
+   for (size_t pos = 0; pos < length; pos += BlockSize) {
+      const size_t count = std::min(BlockSize, length - pos);
+      const auto inputs = Pointers(channels, pos);
+      stretcher.process(inputs.data(), count, pos + count >= length);
+      retrieve();
+      if (progress && progress(0.25 + 0.75 * (pos + count) / length))
+         return false;
+   }
+   while (written < outputLength && retrieve() >= 0)
+      ;
+   channels.swap(output);
+   return true;
+}
+
+bool StretchSignalsmith(double sampleRate, Channels &channels,
+   size_t outputLength, const ProgressCallback &progress)
+{
+   const int nChannels = static_cast<int>(channels.size());
+   const size_t length = channels[0].size();
+   signalsmith::stretch::SignalsmithStretch<float> stretch;
+   stretch.presetDefault(nChannels, static_cast<float>(sampleRate));
+   const float playbackRate =
+      static_cast<float>(static_cast<double>(length) / outputLength);
+
+   // As SignalsmithStretch::exact(), in blocks for progress; very short
+   // input is padded with silence
+   const size_t seek =
+      static_cast<size_t>(stretch.outputSeekLength(playbackRate));
+   const size_t padded = std::max(length, seek + 1);
+   Channels input = channels;
+   for (auto &channel : input)
+      channel.resize(padded, 0.0f);
+   {
+      const auto inputs = Pointers(input, 0);
+      stretch.outputSeek(inputs.data(), static_cast<int>(seek));
+   }
+   const size_t flushLength =
+      std::min(outputLength, static_cast<size_t>(std::lround(
+         seek / static_cast<double>(playbackRate))));
+   const size_t toWrite = outputLength - flushLength;
+   const size_t toRead = padded - seek;
+   Channels output(nChannels, std::vector<float>(outputLength, 0.0f));
+   size_t read = 0, written = 0;
+   while (written < toWrite) {
+      const size_t outCount = std::min(BlockSize, toWrite - written);
+      // Input in proportion, ending exactly at the end
+      const size_t readEnd = written + outCount >= toWrite
+         ? toRead
+         : std::min(toRead, static_cast<size_t>(std::lround(
+              double(written + outCount) * toRead / toWrite)));
+      const size_t inCount = readEnd - read;
+      const auto inputs = Pointers(input, seek + read);
+      const auto outputs = Pointers(output, written);
+      stretch.process(inputs.data(), static_cast<int>(inCount),
+         outputs.data(), static_cast<int>(outCount));
+      read = readEnd;
+      written += outCount;
+      if (progress && progress(double(written) / outputLength))
+         return false;
+   }
+   if (flushLength > 0) {
+      const auto outputs = Pointers(output, toWrite);
+      stretch.flush(outputs.data(), static_cast<int>(flushLength), playbackRate);
+   }
+   channels.swap(output);
+   return true;
+}
+
+} // namespace
+
+bool Stretch(Engine engine, double sampleRate, Channels &channels,
+   size_t outputLength, const ProgressCallback &progress)
+{
+   if (channels.empty() || channels[0].empty() || outputLength == 0 ||
+       !(sampleRate > 0))
+      return false;
+   for (const auto &channel : channels)
+      if (channel.size() != channels[0].size())
+         return false;
+   switch (engine) {
+   case Engine::Signalsmith:
+      return StretchSignalsmith(sampleRate, channels, outputLength, progress);
+   case Engine::RubberBandR2:
+      return StretchRubberBand(
+         sampleRate, channels, outputLength, progress, false);
+   default:
+      return StretchRubberBand(
+         sampleRate, channels, outputLength, progress, true);
+   }
+}
+
 }

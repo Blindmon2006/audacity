@@ -71,4 +71,13 @@ BUILTIN_EFFECTS_API bool Process(Engine engine, double sampleRate,
    std::vector<std::vector<float>> &channels, const Settings &settings,
    const ProgressCallback &progress);
 
+//! Changes the tempo (not the pitch) of all channels of one track together:
+//! replaces them with outputLength samples each.
+//! @pre all channels have the same length; engine is Rubber Band (R3 or R2)
+//! or Signalsmith (others are taken as Rubber Band R3)
+//! @return false if cancelled or not possible
+BUILTIN_EFFECTS_API bool Stretch(Engine engine, double sampleRate,
+   std::vector<std::vector<float>> &channels, size_t outputLength,
+   const ProgressCallback &progress);
+
 }

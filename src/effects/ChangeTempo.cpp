@@ -18,17 +18,19 @@
 #include "ChangeTempo.h"
 #include "EffectEditor.h"
 
-#if USE_SBSMS
 #include <wx/valgen.h>
-#endif
 
+#include <algorithm>
 #include <wx/checkbox.h>
+#include <wx/choice.h>
+#include <wx/panel.h>
 #include <wx/slider.h>
 
 #include "ShuttleGui.h"
 #include "../widgets/valnum.h"
 
 #include "LoadEffects.h"
+#include "PitchShiftEngines.h"
 
 enum
 {
@@ -36,7 +38,9 @@ enum
    ID_FromBPM,
    ID_ToBPM,
    ID_FromLength,
-   ID_ToLength
+   ID_ToLength,
+   ID_HighQuality,
+   ID_Engine,
 };
 
 // We warp the slider to go up to 400%, but user can enter higher values.
@@ -51,6 +55,7 @@ BEGIN_EVENT_TABLE(EffectChangeTempo, wxEvtHandler)
     EVT_TEXT(ID_FromBPM, EffectChangeTempo::OnText_FromBPM)
     EVT_TEXT(ID_ToBPM, EffectChangeTempo::OnText_ToBPM)
     EVT_TEXT(ID_ToLength, EffectChangeTempo::OnText_ToLength)
+    EVT_CHECKBOX(ID_HighQuality, EffectChangeTempo::OnHighQuality)
 END_EVENT_TABLE()
 
 std::unique_ptr<EffectEditor> EffectChangeTempo::PopulateOrExchange(
@@ -140,15 +145,44 @@ std::unique_ptr<EffectEditor> EffectChangeTempo::PopulateOrExchange(
       }
       S.EndStatic();
 
-#if USE_SBSMS
+      // Audacity-DAW: without high quality, Audacity's simple method
+      // (SoundTouch); with it, a choice of methods, Prisma by default
       S.StartMultiColumn(2);
       {
-         mUseSBSMSCheckBox = S.Validator<wxGenericValidator>(&mUseSBSMS)
-            .AddCheckBox(XXO("&Use high quality stretching (slow)"),
-                                             mUseSBSMS);
+         mUseSBSMSCheckBox = S.Id(ID_HighQuality)
+            .Validator<wxGenericValidator>(&mUseSBSMS)
+            .AddCheckBox(XXO("&Use high quality stretching"), mUseSBSMS);
       }
       S.EndMultiColumn();
+
+      mHighQualityPanel = S.StartPanel();
+      {
+         S.StartMultiColumn(2);
+         {
+            using PitchShiftEngines::Engine;
+            TranslatableStrings engines{
+               /* i18n-hint: name of the stretching method that was
+                  developed for this version of Audacity; a name */
+               XO("Prisma"),
+               /* i18n-hint: name of a pitch shifting method */
+               XO("Rubber Band R3"),
+               /* i18n-hint: name of a pitch shifting method */
+               XO("Rubber Band R2 (faster)"),
+               /* i18n-hint: name of a pitch shifting method */
+               XO("Signalsmith Stretch"),
+            };
+            mEngineValues = { int(Engine::Prisma), int(Engine::RubberBand),
+               int(Engine::RubberBandR2), int(Engine::Signalsmith) };
+#if USE_SBSMS
+            /* i18n-hint: the pitch shifting method Audacity used before */
+            engines.push_back(XO("SBSMS (previous method)"));
+            mEngineValues.push_back(int(Engine::SBSMS));
 #endif
+            mEngineChoice = S.Id(ID_Engine).AddChoice(XXO("&Engine:"), engines);
+         }
+         S.EndMultiColumn();
+      }
+      S.EndPanel();
 
    }
    S.EndVerticalLay();
@@ -173,6 +207,15 @@ bool EffectChangeTempo::TransferDataToWindow(const EffectSettings &)
    Update_Text_ToBPM();
    Update_Text_ToLength();
 
+   // Audacity-DAW: engine
+   if (mEngineChoice) {
+      const auto it =
+         std::find(mEngineValues.begin(), mEngineValues.end(), mEngine);
+      mEngineChoice->SetSelection(
+         it == mEngineValues.end() ? 0 : int(it - mEngineValues.begin()));
+   }
+   UpdateHighQualityOptions();
+
    m_bLoopDetect = false;
 
    // Set the accessibility name here because we need m_pTextCtrl_FromLength to have had its value set
@@ -190,7 +233,34 @@ bool EffectChangeTempo::TransferDataFromWindow(EffectSettings &)
       return false;
    }
 
+   // Audacity-DAW
+   if (mEngineChoice) {
+      const int index = mEngineChoice->GetSelection();
+      if (index >= 0 && index < int(mEngineValues.size()))
+         mEngine = mEngineValues[index];
+   }
+
    return true;
+}
+
+void EffectChangeTempo::OnHighQuality(wxCommandEvent &)
+{
+   UpdateHighQualityOptions();
+}
+
+void EffectChangeTempo::UpdateHighQualityOptions()
+{
+   if (!mHighQualityPanel || !mUseSBSMSCheckBox)
+      return;
+   const bool highQuality = mUseSBSMSCheckBox->GetValue();
+   if (mHighQualityPanel->IsShown() == highQuality)
+      return;
+   mHighQualityPanel->Show(highQuality);
+   if (mUIParent) {
+      mUIParent->Layout();
+      if (auto top = wxGetTopLevelParent(mUIParent))
+         top->Fit();
+   }
 }
 
 // handler implementations for EffectChangeTempo

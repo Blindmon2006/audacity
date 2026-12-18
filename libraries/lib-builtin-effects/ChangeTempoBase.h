@@ -3,6 +3,8 @@
 #include "SettingsVisitor.h"
 #include "SoundTouchBase.h"
 
+class TimeWarper;
+
 class BUILTIN_EFFECTS_API ChangeTempoBase : public SoundTouchBase
 {
 public:
@@ -39,6 +41,10 @@ protected:
    const EffectParameterMethods& Parameters() const override;
 
    bool mUseSBSMS;
+   //! Audacity-DAW: method for high quality stretching
+   //! (see PitchShiftEngines.h); Prisma is applied at once, as a stretch of
+   //! the clips, played live
+   int mEngine;
    double m_PercentChange; // percent change to apply to tempo
                            // -100% is meaningless, but sky's the upper limit
    double m_FromBPM;       // user-set beats-per-minute. Zero means not yet set.
@@ -54,4 +60,11 @@ protected:
    static constexpr EffectParameter UseSBSMS {
       &ChangeTempoBase::mUseSBSMS, L"SBSMS", false, false, true, 1
    };
+   static constexpr EffectParameter Engine {
+      &ChangeTempoBase::mEngine, L"Engine", 4, 0, 4, 1
+   };
+
+private:
+   bool ProcessAsClipStretch(const TimeWarper& warper, double factor);
+   bool ProcessWithEngine(int engine, const TimeWarper& warper, double factor);
 };

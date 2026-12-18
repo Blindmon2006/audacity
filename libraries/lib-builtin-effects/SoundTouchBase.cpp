@@ -167,6 +167,51 @@ bool SoundTouchBase::ProcessWithTimeWarper(InitFunction initer,
    return bGoodResult;
 }
 
+bool SoundTouchBase::ProcessTracksWithTimeWarper(const TimeWarper &warper,
+   bool renderStretched, const WaveTrackProcessor &processor)
+{
+   const bool mustSync = mT1 != warper.Warp(mT1);
+   std::optional<EffectOutputTracks::TimeInterval> interval;
+   if (renderStretched)
+      interval = EffectOutputTracks::TimeInterval{ mT0, mT1 };
+   EffectOutputTracks outputs { *mTracks, GetType(), interval, true };
+   bool bGoodResult = true;
+   int index = 0;
+   outputs.Get().Any().VisitWhile(bGoodResult,
+      [&](auto &&fallthrough){ return [&](LabelTrack &lt) {
+         if ( !(lt.GetSelected() ||
+                (mustSync && SyncLock::IsSyncLockSelected(lt))) )
+            return fallthrough();
+         if (!ProcessLabelTrack(&lt, warper))
+            bGoodResult = false;
+      }; },
+#ifdef USE_MIDI
+      [&](auto &&fallthrough){ return [&](NoteTrack &nt) {
+         if (!(nt.GetSelected() ||
+               (mustSync && SyncLock::IsSyncLockSelected(nt))))
+            return fallthrough();
+         if (!ProcessNoteTrack(&nt, warper))
+            bGoodResult = false;
+      }; },
+#endif
+      [&](auto &&fallthrough){ return [&](WaveTrack &orig) {
+         if (!orig.GetSelected())
+            return fallthrough();
+         if (!orig.NIntervals() || !(mT1 > mT0))
+            return;
+         if (!processor(orig, index++))
+            bGoodResult = false;
+      }; },
+      [&](Track &t) {
+         if (mustSync && SyncLock::IsSyncLockSelected(t))
+            t.SyncLockAdjust(mT1, warper.Warp(mT1));
+      }
+   );
+   if (bGoodResult)
+      outputs.Commit();
+   return bGoodResult;
+}
+
 //ProcessOne() takes a track, transforms it to bunch of buffer-blocks,
 //and executes ProcessSoundTouch on these blocks
 bool SoundTouchBase::ProcessOne(soundtouch::SoundTouch *pSoundTouch,

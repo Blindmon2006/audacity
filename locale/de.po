@@ -22410,3 +22410,14 @@ msgstr "Clip vom Angleichen ausnehmen"
 
 msgid "&Use high quality stretching"
 msgstr "Dehn&ung mit hochwertiger Qualität verwenden"
+
+msgid "Prisma"
+msgstr "Prisma"
+
+msgid ""
+"The selection contains clips that are matched to the project tempo. Exclude "
+"them from matching first (View > Clip Corrections), or switch matching off."
+msgstr ""
+"Die Auswahl enthält Clips, die ans Projekttempo angeglichen sind. Nimm sie "
+"zuerst vom Angleichen aus (Ansicht > Clip-Korrekturen) oder schalte das "
+"Angleichen aus."
