@@ -30,3 +30,13 @@ double ClipInterface::PlayTimeToVisibleSample(double time) const
 {
    return time * GetRate() / GetStretchRatio();
 }
+
+int ClipInterface::GetStretchEngine() const
+{
+   return 0;
+}
+
+double ClipInterface::GetFormantSemitones() const
+{
+   return 0.0;
+}

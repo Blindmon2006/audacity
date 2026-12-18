@@ -246,6 +246,8 @@ WaveClip::WaveClip(
    , mWarpInfo { orig.mWarpInfo }
    , mBeatAnalysis { orig.mBeatAnalysis }
    , mWarpExcluded { orig.mWarpExcluded }
+   , mStretchEngine { orig.mStretchEngine }
+   , mFormantSemitones { orig.mFormantSemitones }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -292,6 +294,8 @@ WaveClip::WaveClip(
    , mClipEffects { orig.mClipEffects }
    , mWarpOriginalRatio { orig.mWarpOriginalRatio }
    , mWarpExcluded { orig.mWarpExcluded }
+   , mStretchEngine { orig.mStretchEngine }
+   , mFormantSemitones { orig.mFormantSemitones }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -683,12 +687,16 @@ Observer::Subscription WaveClip::SubscribeToPitchAndSpeedPresetChange(
 bool WaveClip::HasEqualPitchAndSpeed(const WaveClip& other) const
 {
    return StretchRatioEquals(other.GetStretchRatio()) &&
-          GetCentShift() == other.GetCentShift();
+          GetCentShift() == other.GetCentShift() &&
+          // Audacity-DAW
+          mFormantSemitones == other.mFormantSemitones &&
+          (!HasPitchOrSpeed() || mStretchEngine == other.mStretchEngine);
 }
 
 bool WaveClip::HasPitchOrSpeed() const
 {
-   return !StretchRatioEquals(1.0) || GetCentShift() != 0;
+   return !StretchRatioEquals(1.0) || GetCentShift() != 0 ||
+          mFormantSemitones != 0.0;
 }
 
 bool WaveClip::StretchRatioEquals(double value) const
@@ -972,6 +980,8 @@ static constexpr auto WarpOriginalRatio_attr = "warpOriginalRatio";
 static constexpr auto WarpInfo_attr = "warpInfo";
 static constexpr auto BeatAnalysis_attr = "beatAnalysis";
 static constexpr auto WarpExcluded_attr = "warpExcluded";
+static constexpr auto StretchEngine_attr = "stretchEngine";
+static constexpr auto FormantShift_attr = "formantShift";
 
 bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &attrs)
 {
@@ -1060,6 +1070,18 @@ bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &a
          {
             if (value.IsStringView())
                mWarpInfo = wxString(value.ToWString()).ToStdString(wxConvUTF8);
+         }
+         else if (attr == StretchEngine_attr)
+         {
+            long engine;
+            if (value.TryGet(engine))
+               mStretchEngine = static_cast<int>(engine);
+         }
+         else if (attr == FormantShift_attr)
+         {
+            double semitones;
+            if (value.TryGet(semitones))
+               mFormantSemitones = semitones;
          }
          else if (attr == WarpExcluded_attr)
          {
@@ -1166,6 +1188,10 @@ void WaveClip::WriteXML(size_t ii, XMLWriter &xmlFile) const
       xmlFile.WriteAttr(BeatAnalysis_attr, wxString::FromUTF8(mBeatAnalysis));
    if (mWarpExcluded)
       xmlFile.WriteAttr(WarpExcluded_attr, 1);
+   if (mStretchEngine != 0)
+      xmlFile.WriteAttr(StretchEngine_attr, mStretchEngine);
+   if (mFormantSemitones != 0.0)
+      xmlFile.WriteAttr(FormantShift_attr, mFormantSemitones);
    Attachments::ForEach([&](const WaveClipListener &listener){
       listener.WriteXMLAttributes(xmlFile);
    });
@@ -1202,6 +1228,8 @@ bool WaveClip::Paste(double t0, const WaveClip& o)
       // Empty clip: we're flexible and adopt the other's pitch and stretch.
       mPitchAndSpeedPreset = other.mPitchAndSpeedPreset;
       mCentShift = other.mCentShift;
+      mStretchEngine = other.mStretchEngine;
+      mFormantSemitones = other.mFormantSemitones;
       mClipEffects = other.mClipEffects;
       mClipStretchRatio = other.mClipStretchRatio;
       mRawAudioTempo = other.mRawAudioTempo;

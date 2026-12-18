@@ -117,7 +117,12 @@ struct PrismaTimeAndPitch::Engine
       }
       return sum;
    }
-   double Scale() const { return mPreserve ? mPitchRatio : 1.0; }
+   //! Audacity-DAW: formant shift on top (1 = none)
+   void SetFormantFactor(double factor) { mFormantFactor = factor; }
+   double Scale() const
+   {
+      return (mPreserve ? mPitchRatio : 1.0) / mFormantFactor;
+   }
 
    void Produce(float *const *output, size_t count)
    {
@@ -607,6 +612,7 @@ private:
    double mTimeRatio{ 1.0 }, mPitchRatio{ 1.0 };
    std::vector<std::pair<double, double>> mSchedule;
    bool mPreserve{ false };
+   double mFormantFactor{ 1.0 };
 
    // Input
    std::vector<std::vector<float>> mIn;
@@ -677,7 +683,8 @@ PrismaTimeAndPitch::PrismaTimeAndPitch(int sampleRate, size_t numChannels,
    , mParameters{ parameters }
 {
    if (!TimeAndPitchInterface::IsPassThroughMode(mParameters.timeRatio) ||
-       mParameters.pitchRatio != 1.)
+       mParameters.pitchRatio != 1. ||
+       std::abs(mParameters.formantFactor - 1.0) > 1e-9)
       Initialize();
 }
 
@@ -691,6 +698,7 @@ void PrismaTimeAndPitch::Initialize()
       return;
    engine->SetRatios(mParameters.timeRatio, mParameters.pitchRatio,
       mParameters.preserveFormants);
+   engine->SetFormantFactor(mParameters.formantFactor);
    engine->SetSchedule(mSchedule);
    mEngine = std::move(engine);
 }

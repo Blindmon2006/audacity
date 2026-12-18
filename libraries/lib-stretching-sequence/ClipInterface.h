@@ -86,6 +86,12 @@ public:
    //! Audacity-DAW: the visible sample (fractional) played at `time` seconds
    //! after the play start. Default: by the constant stretch ratio
    virtual double PlayTimeToVisibleSample(double time) const;
+
+   //! Audacity-DAW: the method that plays stretch and pitch shift (see
+   //! StretchEngine in TimeAndPitchEngines.h). Default: 0 (Prisma)
+   virtual int GetStretchEngine() const;
+   //! Audacity-DAW: shift of the formants in semitones. Default: 0
+   virtual double GetFormantSemitones() const;
 };
 
 using ClipConstHolders = std::vector<std::shared_ptr<const ClipInterface>>;

@@ -158,6 +158,7 @@ bool Continues(const ClipInterface& a, const ClipInterface& b)
           a.GetRate() == b.GetRate() && a.NChannels() == b.NChannels() &&
           a.GetCentShift() == b.GetCentShift() &&
           a.GetPitchAndSpeedPreset() == b.GetPitchAndSpeedPreset() &&
+          a.GetFormantSemitones() == b.GetFormantSemitones() &&
           a.GetClipEffects() == b.GetClipEffects();
 }
 

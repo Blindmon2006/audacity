@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "SettingsVisitor.h"
 #include "StatefulEffect.h"
 
@@ -60,6 +62,9 @@ private:
       const WaveChannel& track, WaveChannel& outputTrack, sampleCount start,
       sampleCount end);
    bool ProcessLabelTrack(LabelTrack* t);
+   //! Audacity-DAW: applies the change as a property of the clips; nothing
+   //! if not possible (then it is computed)
+   std::optional<bool> ProcessAsClipSpeed();
 
 protected:
    // track related

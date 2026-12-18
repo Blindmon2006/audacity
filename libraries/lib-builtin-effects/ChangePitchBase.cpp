@@ -1,6 +1,11 @@
 #ifdef USE_SOUNDTOUCH
 
 #include "ChangePitchBase.h"
+#include "ClipPropertyEffects.h"
+#include "TimeAndPitchEngines.h"
+#include "WaveClip.h"
+#include "WaveTrack.h"
+#include "TimeWarper.h"
 #include "EffectOutputTracks.h"
 #include "PitchShiftEngines.h"
 #include "ShuttleAutomation.h"
@@ -111,6 +116,13 @@ OptionalMessage ChangePitchBase::DoLoadFactoryDefaults(EffectSettings& settings)
 
 bool ChangePitchBase::Process(EffectInstance&, EffectSettings& settings)
 {
+   // Audacity-DAW: applied at once as a pitch shift of the clips, played live
+   // with the chosen method, where that method can play live
+   if (ProcessAsClipPitch())
+      return true;
+   if (mClipPitchRefused)
+      return false;
+
    // Audacity-DAW: new high quality engines, and the voice methods,
    // which are also offered without high quality stretching
    if (mUseSBSMS &&
@@ -163,6 +175,92 @@ bool ChangePitchBase::Process(EffectInstance&, EffectSettings& settings)
 #endif
       return SoundTouchBase::ProcessWithTimeWarper(initer, warper, true);
    }
+}
+
+bool ChangePitchBase::ProcessAsClipPitch()
+{
+   using namespace PitchShiftEngines;
+   mClipPitchRefused = false;
+   Calc_SemitonesChange_fromPercentChange();
+   const auto formants = static_cast<Formants>(
+      std::clamp(mFormantMode, 0, NumFormantModes - 1));
+   const bool shift = mFormantSemitones != 0.0;
+   int engine = ClipPropertyEffects::LiveEngine(mUseSBSMS, mEngine);
+   bool preserve = false;
+   if (engine < 0)
+      return false; // SBSMS
+   if (mUseSBSMS)
+   {
+      switch (formants)
+      {
+      case Formants::Off:
+         break;
+      case Formants::Simple:
+         preserve = true;
+         if (!shift)
+            engine = static_cast<int>(StretchEngine::AudacityVoice);
+         break;
+      case Formants::Professional:
+         preserve = true;
+         break;
+      case Formants::Speech:
+      default:
+         return false; // not live yet
+      }
+   }
+   else
+   {
+      // Without high quality stretching: Audacity's simple method, or the
+      // voice methods
+      if (formants == Formants::Simple)
+      {
+         preserve = true;
+         engine = static_cast<int>(
+            shift ? StretchEngine::Prisma : StretchEngine::AudacityVoice);
+      }
+      else if (formants != Formants::Off || shift)
+         return false; // the speech method, not live yet
+   }
+
+   // Rubber Band R2 cannot shift formants separately; R3 can
+   if (shift && engine == static_cast<int>(StretchEngine::RubberBandR2))
+      engine = static_cast<int>(StretchEngine::RubberBandR3);
+
+   const int cents = static_cast<int>(std::lround(m_dSemitonesChange * 100.0));
+   // Within the range of clip pitch shifts
+   if (!ClipPropertyEffects::AllClipsIn(
+          inputTracks(), mT0, mT1, [&](const WaveClip& clip) {
+             const int total = clip.GetCentShift() + cents;
+             return total >= TimeAndPitchInterface::MinCents &&
+                    total <= TimeAndPitchInterface::MaxCents &&
+                    clip.GetStretchEngine() !=
+                       static_cast<int>(StretchEngine::Varispeed);
+          }))
+      return false;
+   if (ClipPropertyEffects::RefuseMatchedClips(
+          inputTracks(), mT0, mT1, GetName()))
+   {
+      mClipPitchRefused = true;
+      return false;
+   }
+#ifdef USE_MIDI
+   mSemitones = m_dSemitonesChange;
+#endif
+   IdentityTimeWarper warper;
+   return ProcessTracksWithTimeWarper(
+      warper, false, [&](WaveTrack& track, int) {
+         ClipPropertyEffects::EditRegion(
+            track, mT0, mT1, 1.0, [&](WaveClip& clip) {
+               clip.SetCentShift(clip.GetCentShift() + cents);
+               clip.SetStretchEngine(engine);
+               clip.SetPitchAndSpeedPreset(
+                  preserve ? PitchAndSpeedPreset::OptimizeForVoice :
+                             PitchAndSpeedPreset::Default);
+               clip.SetFormantSemitones(
+                  clip.GetFormantSemitones() + mFormantSemitones);
+            });
+         return true;
+      });
 }
 
 bool ChangePitchBase::CheckWhetherSkipEffect(const EffectSettings&) const

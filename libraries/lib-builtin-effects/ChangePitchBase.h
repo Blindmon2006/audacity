@@ -86,6 +86,11 @@ protected:
    double m_ToFrequency;   // target frequency of selection
 
    double m_dSemitonesChange; // how many semitones to change pitch
+
+   //! Audacity-DAW: applies the change as a property of the clips;
+   //! false if not possible (then it is computed)
+   bool ProcessAsClipPitch();
+   bool mClipPitchRefused{ false };
    double m_dStartFrequency;  // starting frequency of first 0.2s of selection
    double
       m_dPercentChange; // percent change to apply to pitch

@@ -17,6 +17,8 @@ set( SOURCES
    ChangePitchBase.cpp
    ChangePitchBase.h
    ChangeSpeedBase.cpp
+   ClipPropertyEffects.cpp
+   ClipPropertyEffects.h
    ChangeSpeedBase.h
    ChangeTempoBase.cpp
    ChangeTempoBase.h

@@ -51,6 +51,7 @@ from the project that will own the track.
 #include "Sequence.h"
 #include "AudioContainer.h"
 #include "PrismaTimeAndPitch.h"
+#include "TimeAndPitchEngines.h"
 
 #include "TempoChange.h"
 #include "Project.h"
@@ -120,8 +121,13 @@ WaveTrack::IntervalHolder GetRenderedCopy(
    params.pitchRatio = std::pow(2., interval.GetCentShift() / 1200.);
    params.preserveFormants =
       interval.GetPitchAndSpeedPreset() == PitchAndSpeedPreset::OptimizeForVoice;
-   PrismaTimeAndPitch stretcher { interval.GetRate(), numChannels,
-                                    stretcherSource, std::move(params) };
+   // Audacity-DAW: the clip's own method and formant shift
+   params.formantFactor =
+      std::pow(2., interval.GetFormantSemitones() / 12.);
+   const auto pStretcher = CreateTimeAndPitch(
+      static_cast<StretchEngine>(interval.GetStretchEngine()),
+      interval.GetRate(), numChannels, stretcherSource, params);
+   auto& stretcher = *pStretcher;
 
    // Post-rendering sample counts, i.e., stretched units
    const auto totalNumOutSamples =

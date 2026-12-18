@@ -1,5 +1,9 @@
 #include "ChangeSpeedBase.h"
 #include "EffectOutputTracks.h"
+#include "ClipPropertyEffects.h"
+#include "TimeAndPitchEngines.h"
+#include "WaveClip.h"
+#include <cmath>
 #include "LabelTrack.h"
 #include "NumericConverterFormats.h"
 #include "Prefs.h"
@@ -127,6 +131,15 @@ auto ChangeSpeedBase::FindGaps(
 
 bool ChangeSpeedBase::Process(EffectInstance&, EffectSettings&)
 {
+   // Audacity-DAW: applied at once as a change of the clips' speed, played
+   // live (resampling); computed here only where that is not possible
+   if (const auto result = ProcessAsClipSpeed())
+   {
+      if (*result)
+         mT1 = mT0 + (((mT1 - mT0) * 100.0) / (100.0 + m_PercentChange));
+      return *result;
+   }
+
    // Similar to SoundTouchBase::Process()
 
    // Iterate over each track.
@@ -219,6 +232,70 @@ bool ChangeSpeedBase::Process(EffectInstance&, EffectSettings&)
    // Update selection.
    mT1 = mT0 + (((mT1 - mT0) * 100.0) / (100.0 + m_PercentChange));
 
+   return bGoodResult;
+}
+
+std::optional<bool> ChangeSpeedBase::ProcessAsClipSpeed()
+{
+   mFactor = 100.0 / (100.0 + m_PercentChange);
+   const int varispeed = static_cast<int>(StretchEngine::Varispeed);
+   // A clip without stretch or pitch shift gets the resampling method; one
+   // that has them gets the speed's pitch change as a pitch shift
+   const int cents = static_cast<int>(std::lround(1200.0 * std::log2(1.0 / mFactor)));
+   const auto plain = [&](const WaveClip& clip) {
+      return !clip.HasPitchOrSpeed() ||
+             (clip.GetStretchEngine() == varispeed &&
+              clip.GetCentShift() == 0 && clip.GetFormantSemitones() == 0.0);
+   };
+   if (!ClipPropertyEffects::AllClipsIn(
+          inputTracks(), mT0, mT1, [&](const WaveClip& clip) {
+             const int total = clip.GetCentShift() + cents;
+             return plain(clip) ||
+                    (total >= TimeAndPitchInterface::MinCents &&
+                     total <= TimeAndPitchInterface::MaxCents);
+          }))
+      return {};
+   if (ClipPropertyEffects::RefuseMatchedClips(
+          inputTracks(), mT0, mT1, GetName()))
+      return false;
+
+   EffectOutputTracks outputs { *mTracks, GetType(), std::nullopt, true };
+   bool bGoodResult = true;
+   outputs.Get().Any().VisitWhile(
+      bGoodResult,
+      [&](LabelTrack& lt) {
+         if (SyncLock::IsSelectedOrSyncLockSelected(lt))
+            if (!ProcessLabelTrack(&lt))
+               bGoodResult = false;
+      },
+      [&](auto&& fallthrough) {
+         return [&](WaveTrack& track) {
+            if (!track.GetSelected())
+               return fallthrough();
+            ClipPropertyEffects::EditRegion(
+               track, mT0, mT1, mFactor, [&](WaveClip& clip) {
+                  // (stretched already: test what it was)
+                  const bool wasPlain =
+                     (clip.GetStretchRatio() / mFactor > 1 - 1e-9 &&
+                      clip.GetStretchRatio() / mFactor < 1 + 1e-9 &&
+                      clip.GetCentShift() == 0 &&
+                      clip.GetFormantSemitones() == 0.0) ||
+                     (clip.GetStretchEngine() == varispeed &&
+                      clip.GetCentShift() == 0 &&
+                      clip.GetFormantSemitones() == 0.0);
+                  if (wasPlain)
+                     clip.SetStretchEngine(varispeed);
+                  else
+                     clip.SetCentShift(clip.GetCentShift() + cents);
+               });
+         };
+      },
+      [&](Track& t) {
+         if (SyncLock::IsSyncLockSelected(t))
+            t.SyncLockAdjust(mT1, mT0 + (mT1 - mT0) * mFactor);
+      });
+   if (bGoodResult)
+      outputs.Commit();
    return bGoodResult;
 }
 

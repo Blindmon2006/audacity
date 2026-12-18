@@ -12,6 +12,7 @@
 #include "ClipInterface.h"
 #include "SampleFormat.h"
 #include "PrismaTimeAndPitch.h"
+#include "TimeAndPitchEngines.h"
 #include <cassert>
 #include <cmath>
 #include <algorithm>
@@ -28,7 +29,25 @@ GetStretchingParameters(const ClipInterface& clip)
    params.pitchRatio = std::pow(2., clip.GetCentShift() / 1200.);
    params.preserveFormants =
       clip.GetPitchAndSpeedPreset() == PitchAndSpeedPreset::OptimizeForVoice;
+   params.formantFactor = std::pow(2., clip.GetFormantSemitones() / 12.);
    return params;
+}
+
+// Audacity-DAW: the clip's own method; Prisma for a time ratio that varies
+// (warp chains)
+std::unique_ptr<TimeAndPitchInterface> MakeStretcher(
+   const ClipInterface& clip, TimeAndPitchSource& source,
+   PlaybackDirection direction)
+{
+   const auto params = GetStretchingParameters(clip);
+   const int engine = clip.GetStretchEngine();
+   if ((!clip.GetTimeRatioSchedule().empty() &&
+        direction == PlaybackDirection::forward) ||
+       engine <= 0 || engine >= NumStretchEngines)
+      return std::make_unique<PrismaTimeAndPitch>(
+         clip.GetRate(), clip.NChannels(), source, params);
+   return CreateTimeAndPitch(static_cast<StretchEngine>(engine),
+      clip.GetRate(), clip.NChannels(), source, params);
 }
 
 sampleCount
@@ -62,9 +81,7 @@ ClipSegment::ClipSegment(
     , mPreserveFormants { clip.GetPitchAndSpeedPreset() ==
                           PitchAndSpeedPreset::OptimizeForVoice }
     , mCentShift { clip.GetCentShift() }
-    , mStretcher { std::make_unique<PrismaTimeAndPitch>(
-         clip.GetRate(), clip.NChannels(), mSource,
-         GetStretchingParameters(clip)) }
+    , mStretcher { MakeStretcher(clip, mSource, direction) }
     , mOnSemitoneShiftChangeSubscription { clip.SubscribeToCentShiftChange(
          [this](int cents) {
             mCentShift = cents;

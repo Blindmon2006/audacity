@@ -38,6 +38,8 @@ public:
       double timeRatio = 1.0;
       double pitchRatio = 1.0;
       bool preserveFormants = false;
+      //! Audacity-DAW: shift of the formants on top (1 = none)
+      double formantFactor = 1.0;
    };
 
    virtual void GetSamples(float* const*, size_t) = 0;

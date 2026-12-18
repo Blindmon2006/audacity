@@ -394,6 +394,16 @@ public:
    }
    //! Left in its own timing when tracks are matched to the project tempo
    bool IsWarpExcluded() const { return mWarpExcluded; }
+
+   //! Audacity-DAW: the method that plays stretch and pitch shift (see
+   //! StretchEngine), and a shift of the formants
+   int GetStretchEngine() const override { return mStretchEngine; }
+   void SetStretchEngine(int engine) { mStretchEngine = engine; }
+   double GetFormantSemitones() const override { return mFormantSemitones; }
+   void SetFormantSemitones(double semitones)
+   {
+      mFormantSemitones = semitones;
+   }
    void SetWarpExcluded(bool excluded) { mWarpExcluded = excluded; }
    int GetCentShift() const override;
    [[nodiscard]] Observer::Subscription
@@ -992,6 +1002,8 @@ private:
    std::string mWarpInfo;
    std::string mBeatAnalysis;
    bool mWarpExcluded { false };
+   int mStretchEngine { 0 };
+   double mFormantSemitones { 0.0 };
 
    // Used in GetStretchRatio which computes the factor, by which the sample
    // interval is multiplied, to get a realtime duration.

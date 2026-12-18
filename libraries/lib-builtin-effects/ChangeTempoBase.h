@@ -42,8 +42,8 @@ protected:
 
    bool mUseSBSMS;
    //! Audacity-DAW: method for high quality stretching
-   //! (see PitchShiftEngines.h); Prisma is applied at once, as a stretch of
-   //! the clips, played live
+   //! (see PitchShiftEngines.h); applied at once, as a stretch of the clips,
+   //! played live with that method (SBSMS still computes when applied)
    int mEngine;
    double m_PercentChange; // percent change to apply to tempo
                            // -100% is meaningless, but sky's the upper limit
@@ -65,6 +65,6 @@ protected:
    };
 
 private:
-   bool ProcessAsClipStretch(const TimeWarper& warper, double factor);
-   bool ProcessWithEngine(int engine, const TimeWarper& warper, double factor);
+   bool ProcessAsClipStretch(
+      const TimeWarper& warper, double factor, int engine);
 };

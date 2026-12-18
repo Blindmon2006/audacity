@@ -35,6 +35,9 @@ set( SOURCES
    PrismaTimeAndPitch.h
    StaffPadTimeAndPitch.cpp
    StaffPadTimeAndPitch.h
+   RubberBandBuild.cpp
+   TimeAndPitchEngines.cpp
+   TimeAndPitchEngines.h
    TimeAndPitchExperimentalSettings.cpp
    TimeAndPitchExperimentalSettings.h
    TimeAndPitchInterface.cpp
@@ -45,7 +48,23 @@ PUBLIC
    lib-files-interface
    lib-utility-interface
    pffft
+PRIVATE
+   $<$<BOOL:${USE_SOUNDTOUCH}>:soundtouch>
 )
 audacity_library( lib-time-and-pitch "${SOURCES}" "${LIBRARIES}"
    "" ""
 )
+
+# Audacity-DAW: live stretching methods for clips (Rubber Band, Signalsmith
+# Stretch, SoundTouch); Rubber Band is compiled here too (single-file build)
+target_include_directories( lib-time-and-pitch PRIVATE
+   ${CMAKE_SOURCE_DIR}/lib-src/rubberband
+   ${CMAKE_SOURCE_DIR}/lib-src/signalsmith-stretch
+   ${CMAKE_SOURCE_DIR}/lib-src/signalsmith-linear/include
+)
+if( MSVC )
+   target_compile_options( lib-time-and-pitch PRIVATE /bigobj )
+   set_source_files_properties(
+      RubberBandBuild.cpp
+      PROPERTIES COMPILE_DEFINITIONS "_USE_MATH_DEFINES;NOMINMAX" )
+endif()
