@@ -196,8 +196,9 @@ std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
       {
          mUseSBSMSCheckBox = S.Id(ID_HighQuality)
             .Validator<wxGenericValidator>(&mUseSBSMS)
-            .AddCheckBox(XXO("&Use high quality stretching (slow)"),
-                                             mUseSBSMS);
+            // Audacity-DAW: applied at once as a clip effect, so no longer
+            // "slow"
+            .AddCheckBox(XXO("&Use high quality stretching"), mUseSBSMS);
       }
       S.EndMultiColumn();
 
@@ -239,7 +240,16 @@ std::unique_ptr<EffectEditor> EffectChangePitch::PopulateOrExchange(
          {
             mFormantChoice = S.Id(ID_FormantMode)
                .AddChoice(XXO("&Formant correction:"), {});
+         }
+         S.EndMultiColumn();
+      }
+      S.EndPanel();
 
+      // Formant shift: only with formant correction
+      mFormantShiftPanel = S.StartPanel();
+      {
+         S.StartMultiColumn(2);
+         {
             S.Validator<FloatingPointValidator<double>>(
                   2, &mFormantSemitones,
                   NumValidatorStyle::TWO_TRAILING_ZEROES,
@@ -302,6 +312,7 @@ void EffectChangePitch::OnCheckBox_HighQuality(wxCommandEvent &)
 void EffectChangePitch::OnChoice_FormantMode(wxCommandEvent &)
 {
    mFormantMode = SelectedFormantMode();
+   UpdateHighQualityOptions();
 }
 
 int EffectChangePitch::SelectedEngine() const
@@ -353,7 +364,8 @@ void EffectChangePitch::FillFormantChoice(bool highQuality)
 
 void EffectChangePitch::UpdateHighQualityOptions()
 {
-   if (!mHighQualityPanel || !mFormantPanel || !mUseSBSMSCheckBox)
+   if (!mHighQualityPanel || !mFormantPanel || !mFormantShiftPanel ||
+       !mUseSBSMSCheckBox)
       return;
    const bool highQuality = mUseSBSMSCheckBox->GetValue();
    const bool sbsms = highQuality &&
@@ -367,6 +379,12 @@ void EffectChangePitch::UpdateHighQualityOptions()
    }
    if (mFormantPanel->IsShown() == sbsms) {
       mFormantPanel->Show(!sbsms);
+      changed = true;
+   }
+   const bool shift = !sbsms &&
+      SelectedFormantMode() != int(PitchShiftEngines::Formants::Off);
+   if (mFormantShiftPanel->IsShown() != shift) {
+      mFormantShiftPanel->Show(shift);
       changed = true;
    }
    if (!changed)
@@ -394,6 +412,10 @@ bool EffectChangePitch::TransferDataFromWindow(EffectSettings &)
    // Audacity-DAW
    mEngine = SelectedEngine();
    mFormantMode = SelectedFormantMode();
+   // The formant shift is only offered with formant correction; a hidden
+   // value must not act
+   if (mFormantShiftPanel && !mFormantShiftPanel->IsShown())
+      mFormantSemitones = 0.0;
 
    // No need to update Slider_PercentChange here because TextCtrl_PercentChange
    // always tracks it & is more precise (decimal points).

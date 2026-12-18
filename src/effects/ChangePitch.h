@@ -97,6 +97,7 @@ private:
    std::vector<int> mEngineValues;
    //! Formant options; hidden for SBSMS
    wxPanel* mFormantPanel = nullptr;
+   wxPanel* mFormantShiftPanel = nullptr;
    wxChoice* mFormantChoice = nullptr;
    //! Formant mode for each entry of mFormantChoice
    std::vector<int> mFormantValues;

@@ -22407,3 +22407,6 @@ msgstr "„Eins“ hier setzen"
 
 msgid "Exclude Clip from Matching to Tempo"
 msgstr "Clip vom Angleichen ausnehmen"
+
+msgid "&Use high quality stretching"
+msgstr "Dehn&ung mit hochwertiger Qualität verwenden"
