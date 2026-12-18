@@ -90,6 +90,12 @@ WaveClipUIUtilities::GetWaveClipMenuItems()
       { L"RenameClip", XO("Rename Clip...") },
       { L"ChangePitchAndSpeed", XO("Pitch and Speed...") },
       { L"RenderPitchAndSpeed", XO("Render Pitch and Speed") },
+      // Audacity-DAW: corrections for matching to the tempo (music mode)
+      {},
+      { L"HalveClipTempo", XO("Halve Tempo of Clip") },
+      { L"DoubleClipTempo", XO("Double Tempo of Clip") },
+      { L"SetOneHere", XO("Set the \"One\" Here") },
+      { L"ExcludeClipFromMatching", XO("Exclude Clip from Matching to Tempo") },
    };
    ;
 }

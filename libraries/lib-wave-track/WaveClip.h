@@ -392,6 +392,9 @@ public:
    {
       mBeatAnalysis = std::move(analysis);
    }
+   //! Left in its own timing when tracks are matched to the project tempo
+   bool IsWarpExcluded() const { return mWarpExcluded; }
+   void SetWarpExcluded(bool excluded) { mWarpExcluded = excluded; }
    int GetCentShift() const override;
    [[nodiscard]] Observer::Subscription
    SubscribeToCentShiftChange(std::function<void(int)> cb) const override;
@@ -988,6 +991,7 @@ private:
    double mWarpOriginalRatio { 1.0 };
    std::string mWarpInfo;
    std::string mBeatAnalysis;
+   bool mWarpExcluded { false };
 
    // Used in GetStretchRatio which computes the factor, by which the sample
    // interval is multiplied, to get a realtime duration.

@@ -22292,3 +22292,118 @@ msgstr "„%s“: kürzer als drei Sekunden; unverändert gelassen."
 #, c-format
 msgid "\"%s\": no regular beat found (for example speech): certainty of the beat detection %s, at least %s needed; left as it is."
 msgstr "„%s“: kein gleichmäßiger Schlag gefunden (zum Beispiel Sprache): Sicherheit der Schlagerkennung %s, nötig sind mindestens %s; unverändert gelassen."
+
+msgid ""
+"There is no clip at the cursor. Put the cursor into a clip of a selected "
+"track."
+msgstr ""
+"Am Cursor ist kein Clip. Setze den Cursor in einen Clip einer ausgewählten "
+"Spur."
+
+msgid "Clip Corrections"
+msgstr "Clip-Korrekturen"
+
+#, c-format
+msgid ""
+"\"%s\": was cut or moved after matching to the tempo, so it cannot be "
+"corrected; its pieces have their own timing again."
+msgstr ""
+"„%s“: wurde nach dem Angleichen geschnitten oder verschoben und lässt sich "
+"deshalb nicht korrigieren; seine Abschnitte haben wieder ihr eigenes Timing."
+
+msgid "Clip Correction"
+msgstr "Clip-Korrektur"
+
+#, c-format
+msgid "\"%s\": too few beats found; tempo not changed."
+msgstr "„%s“: zu wenige Schläge gefunden; Tempo nicht geändert."
+
+#, c-format
+msgid "\"%s\": the tempo of the audio is now taken as about %s BPM."
+msgstr "„%s“: Das Tempo des Audios gilt jetzt als etwa %s BPM."
+
+msgid "This is used when the clip is matched to the project tempo."
+msgstr "Das wird verwendet, wenn der Clip ans Projekttempo angeglichen wird."
+
+msgid "Doubled the detected tempo of a clip"
+msgstr "Erkanntes Tempo eines Clips verdoppelt"
+
+msgid "Halved the detected tempo of a clip"
+msgstr "Erkanntes Tempo eines Clips halbiert"
+
+#, c-format
+msgid "\"%s\": no beats found; nothing changed."
+msgstr "„%s“: keine Schläge gefunden; nichts geändert."
+
+#, c-format
+msgid "\"%s\": the beat at the cursor is now a \"one\", at the start of a bar."
+msgstr ""
+"„%s“: Der Schlag am Cursor ist jetzt eine Eins und liegt am Anfang eines "
+"Takts."
+
+#, c-format
+msgid ""
+"\"%s\": the beat at the cursor is now a \"one\", but the clip cannot be "
+"moved onto the bar: another clip is in the way."
+msgstr ""
+"„%s“: Der Schlag am Cursor ist jetzt eine Eins, aber der Clip lässt sich "
+"nicht auf den Takt schieben, weil ein anderer Clip im Weg ist."
+
+#, c-format
+msgid ""
+"\"%s\": the beat at the cursor is now a \"one\"; the clip was moved by %s "
+"seconds, so that it is at the start of bar %d."
+msgstr ""
+"„%s“: Der Schlag am Cursor ist jetzt eine Eins; der Clip wurde um %s "
+"Sekunden verschoben, sodass dieser Schlag am Anfang von Takt %d liegt."
+
+msgid "Set the \"one\" of a clip"
+msgstr "Eins eines Clips gesetzt"
+
+#, c-format
+msgid "\"%s\" is matched to the project tempo again."
+msgstr "„%s“ wird wieder ans Projekttempo angeglichen."
+
+#, c-format
+msgid ""
+"\"%s\" is matched to the project tempo again as soon as matching is switched"
+" on."
+msgstr ""
+"„%s“ wird wieder ans Projekttempo angeglichen, sobald das Angleichen "
+"eingeschaltet ist."
+
+#, c-format
+msgid "\"%s\" is no longer matched to the project tempo and keeps its own timing."
+msgstr ""
+"„%s“ wird nicht mehr ans Projekttempo angeglichen und behält sein eigenes "
+"Timing."
+
+msgid "Changed which clips are matched to the tempo"
+msgstr "Geändert, welche Clips angeglichen werden"
+
+msgid "&Clip Corrections"
+msgstr "Clip-&Korrekturen"
+
+msgid "&Halve Tempo of Clip"
+msgstr "&Tempo des Clips halbieren"
+
+msgid "&Double Tempo of Clip"
+msgstr "Tempo des Clips &verdoppeln"
+
+msgid "Set the \"&One\" Here"
+msgstr "„&Eins“ hier setzen"
+
+msgid "&Exclude Clip from Matching to Tempo"
+msgstr "Clip vom Angleichen &ausnehmen"
+
+msgid "Halve Tempo of Clip"
+msgstr "Tempo des Clips halbieren"
+
+msgid "Double Tempo of Clip"
+msgstr "Tempo des Clips verdoppeln"
+
+msgid "Set the \"One\" Here"
+msgstr "„Eins“ hier setzen"
+
+msgid "Exclude Clip from Matching to Tempo"
+msgstr "Clip vom Angleichen ausnehmen"

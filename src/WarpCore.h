@@ -13,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <vector>
 
 class WaveClip;
 class WaveTrack;
@@ -73,6 +75,31 @@ AUDACITY_DLL_API Outcome WarpClip(
 //! @return how many warped clips were restored
 AUDACITY_DLL_API int UnwarpTrack(WaveTrack& track, double currentTempo);
 
+//! Undoes WarpClip for one group of pieces. @return the clip as it was
+//! before warping; or, if the pieces were edited in the meantime, all of
+//! them, each with its own speed again; empty if there is no such group
+AUDACITY_DLL_API std::vector<std::shared_ptr<WaveClip>>
+UnwarpGroup(WaveTrack& track, const std::string& group, double currentTempo);
+
 //! Seconds of visible audio (before any stretching)
 AUDACITY_DLL_API double VisibleDuration(const WaveClip& clip);
+
+//! Where project time t (inside the clip) is in the clip's audio, in the
+//! seconds that the beat analysis uses
+AUDACITY_DLL_API double SourceTimeAt(const WaveClip& clip, double t);
+
+//! Corrections of the beat analysis kept with the clip
+//! @{
+//! The real tempo is twice (factor 2) or half (factor 0.5) the one found.
+//! @return false if there is no usable analysis
+AUDACITY_DLL_API bool CorrectTempo(WaveClip& clip, double factor, int beatsPerBar);
+
+//! The beat nearest to sourceTime (see SourceTimeAt) is a "one".
+//! @return that beat's source time, if there is an analysis
+AUDACITY_DLL_API std::optional<double>
+SetDownbeat(WaveClip& clip, double sourceTime, int beatsPerBar);
+//! @}
+
+//! Project time of a source time (see SourceTimeAt) in an unwarped clip
+AUDACITY_DLL_API double PlayTimeOf(const WaveClip& clip, double sourceTime);
 } // namespace WarpCore

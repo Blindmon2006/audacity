@@ -19,7 +19,9 @@
 #include "ProjectAudioManager.h"
 #include "ProjectHistory.h"
 #include "ProjectTimeSignature.h"
+#include "TrackFocus.h"
 #include "UndoManager.h"
+#include "ViewInfo.h"
 #include "Viewport.h"
 #include "WarpCore.h"
 #include "WaveClip.h"
@@ -150,7 +152,7 @@ Work AllUnwarpedClips(AudacityProject& project)
    Work work;
    for (auto track : TrackList::Get(project).Any<WaveTrack>())
       for (const auto&& clip : track->Intervals())
-         if (clip->GetWarpGroup().empty())
+         if (clip->GetWarpGroup().empty() && !clip->IsWarpExcluded())
             work.emplace_back(track, clip);
    return work;
 }
@@ -524,6 +526,273 @@ void OnToggleWarp(const CommandContext& context)
    settings.SetEnabled(!settings.IsEnabled());
 }
 
+// Corrections for single clips: the clip at the cursor in each selected
+// track (or in the focused track)
+struct Target
+{
+   WaveTrack* track;
+   std::shared_ptr<WaveClip> clip;
+};
+
+std::vector<Target> ClipsAtCursor(AudacityProject& project)
+{
+   const double t = ViewInfo::Get(project).selectedRegion.t0();
+   std::vector<WaveTrack*> tracks;
+   for (auto track : TrackList::Get(project).Selected<WaveTrack>())
+      tracks.push_back(track);
+   if (tracks.empty())
+      if (auto track = dynamic_cast<WaveTrack*>(TrackFocus::Get(project).Get()))
+         tracks.push_back(track);
+   std::vector<Target> targets;
+   for (auto track : tracks)
+      for (const auto&& clip : track->Intervals())
+         if (clip->GetPlayStartTime() <= t + 1e-9 && t < clip->GetPlayEndTime())
+         {
+            targets.push_back({ track, clip });
+            break;
+         }
+   return targets;
+}
+
+//! Checks and stops playback; says so if there is nothing to work on
+std::vector<Target> PrepareCorrection(AudacityProject& project)
+{
+   if (!CheckMusicMode(project))
+      return {};
+   auto targets = ClipsAtCursor(project);
+   if (targets.empty())
+   {
+      AudacityMessageBox(
+         XO("There is no clip at the cursor. Put the cursor into a clip of a "
+            "selected track."),
+         XO("Clip Corrections"));
+      return {};
+   }
+   StopAudioForEditing(project);
+   return targets;
+}
+
+//! The clip as it was before matching to the tempo, or null if its pieces
+//! were edited (they get their own timing back)
+std::shared_ptr<WaveClip> Unwarped(
+   AudacityProject& project, const Target& target,
+   std::vector<TranslatableString>& report)
+{
+   const auto group = target.clip->GetWarpGroup();
+   if (group.empty())
+      return target.clip;
+   const auto name = target.clip->GetName();
+   auto clips = WarpCore::UnwarpGroup(
+      *target.track, group, ProjectTimeSignature::Get(project).GetTempo());
+   if (clips.size() == 1)
+      return clips.front();
+   report.push_back(
+      XO("\"%s\": was cut or moved after matching to the tempo, so it "
+         "cannot be corrected; its pieces have their own timing again.")
+         .Format(name));
+   return nullptr;
+}
+
+//! @return false if cancelled
+bool Analyze(AudacityProject& project, WaveClip& clip)
+{
+   auto progress = BasicUI::MakeProgress(
+      XO("Clip Corrections"), XO("Finding the beats..."));
+   return WarpCore::EnsureAnalysis(
+      clip, MakeGrid(project), [&](double fraction) {
+         return progress->Poll(
+                   static_cast<unsigned long long>(fraction * 1000), 1000) ==
+                BasicUI::ProgressResult::Success;
+      });
+}
+
+bool WarpsClip(AudacityProject& project, const WaveClip& clip)
+{
+   return ProjectWarpSettings::Get(project).IsEnabled() &&
+          !clip.IsWarpExcluded();
+}
+
+void Finish(
+   AudacityProject& project, const TranslatableString& description,
+   std::vector<TranslatableString>& report)
+{
+   ProjectHistory::Get(project).PushState(description, XO("Clip Correction"));
+   Viewport::Get(project).Redraw();
+   ShowReport(XO("Clip Corrections"), report);
+}
+
+void Cancel(AudacityProject& project)
+{
+   ProjectHistory::Get(project).RollbackState();
+   Viewport::Get(project).Redraw();
+}
+
+void OnCorrectTempo(const CommandContext& context, double factor)
+{
+   auto& project = context.project;
+   const auto targets = PrepareCorrection(project);
+   if (targets.empty())
+      return;
+   const auto& settings = ProjectWarpSettings::Get(project);
+   const int beatsPerBar = MakeGrid(project).beatsPerBar;
+   std::vector<TranslatableString> report;
+   bool someNotWarped = false;
+   for (const auto& target : targets)
+   {
+      const auto name = target.clip->GetName();
+      const auto clip = Unwarped(project, target, report);
+      if (!clip)
+         continue;
+      if (!Analyze(project, *clip))
+         return Cancel(project);
+      if (!WarpCore::CorrectTempo(*clip, factor, beatsPerBar))
+      {
+         report.push_back(
+            XO("\"%s\": too few beats found; tempo not changed.").Format(name));
+         continue;
+      }
+      if (const auto tempo = WarpCore::GetClipTempo(*clip))
+         report.push_back(
+            XO("\"%s\": the tempo of the audio is now taken as about %s BPM.")
+               .Format(name, Bpm(tempo->bpm / clip->GetStretchRatio())));
+      if (WarpsClip(project, *clip))
+      {
+         if (!WarpClips(
+                project, { { target.track, clip } }, settings.GetSubdivision(),
+                report))
+            return Cancel(project);
+      }
+      else
+         someNotWarped = true;
+   }
+   if (someNotWarped)
+      report.push_back(
+         XO("This is used when the clip is matched to the project tempo."));
+   Finish(
+      project,
+      factor > 1 ? XO("Doubled the detected tempo of a clip") :
+                   XO("Halved the detected tempo of a clip"),
+      report);
+}
+
+void OnSetOneHere(const CommandContext& context)
+{
+   auto& project = context.project;
+   const auto targets = PrepareCorrection(project);
+   if (targets.empty())
+      return;
+   const double t = ViewInfo::Get(project).selectedRegion.t0();
+   const auto grid = MakeGrid(project);
+   const auto& settings = ProjectWarpSettings::Get(project);
+   std::vector<TranslatableString> report;
+   for (const auto& target : targets)
+   {
+      const auto name = target.clip->GetName();
+      // Where the cursor is in the audio, before anything moves
+      const double source = WarpCore::SourceTimeAt(*target.clip, t);
+      const auto clip = Unwarped(project, target, report);
+      if (!clip)
+         continue;
+      if (!Analyze(project, *clip))
+         return Cancel(project);
+      const auto beat = WarpCore::SetDownbeat(*clip, source, grid.beatsPerBar);
+      if (!beat)
+      {
+         report.push_back(
+            XO("\"%s\": no beats found; nothing changed.").Format(name));
+         continue;
+      }
+      if (WarpsClip(project, *clip))
+      {
+         report.push_back(
+            XO("\"%s\": the beat at the cursor is now a \"one\", at the "
+               "start of a bar.")
+               .Format(name));
+         if (!WarpClips(
+                project, { { target.track, clip } }, settings.GetSubdivision(),
+                report))
+            return Cancel(project);
+         continue;
+      }
+      // Not matched to the tempo: move the clip, so that the beat is at the
+      // start of the nearest bar
+      const double now = WarpCore::PlayTimeOf(*clip, *beat);
+      double shift = std::round(now / grid.barDuration) * grid.barDuration - now;
+      while (clip->GetPlayStartTime() + shift < -1e-9)
+         shift += grid.barDuration;
+      std::vector<WaveTrack::Interval*> moving { clip.get() };
+      if (std::abs(shift) > 1e-9 &&
+          !target.track->CanOffsetClips(moving, shift))
+      {
+         report.push_back(
+            XO("\"%s\": the beat at the cursor is now a \"one\", but the "
+               "clip cannot be moved onto the bar: another clip is in the way.")
+               .Format(name));
+         continue;
+      }
+      clip->ShiftBy(shift);
+      report.push_back(
+         XO("\"%s\": the beat at the cursor is now a \"one\"; the clip was "
+            "moved by %s seconds, so that it is at the start of bar %d.")
+            .Format(
+               name, Internat::ToDisplayString(shift, 3),
+               static_cast<int>(
+                  std::lround((now + shift) / grid.barDuration)) + 1));
+   }
+   Finish(project, XO("Set the \"one\" of a clip"), report);
+}
+
+void OnToggleExclusion(const CommandContext& context)
+{
+   auto& project = context.project;
+   const auto targets = PrepareCorrection(project);
+   if (targets.empty())
+      return;
+   const auto& settings = ProjectWarpSettings::Get(project);
+   std::vector<TranslatableString> report;
+   for (const auto& target : targets)
+   {
+      const auto name = target.clip->GetName();
+      if (target.clip->IsWarpExcluded())
+      {
+         target.clip->SetWarpExcluded(false);
+         if (settings.IsEnabled())
+         {
+            report.push_back(
+               XO("\"%s\" is matched to the project tempo again.").Format(name));
+            if (!WarpClips(
+                   project, { { target.track, target.clip } },
+                   settings.GetSubdivision(), report))
+               return Cancel(project);
+         }
+         else
+            report.push_back(
+               XO("\"%s\" is matched to the project tempo again as soon as "
+                  "matching is switched on.")
+                  .Format(name));
+         continue;
+      }
+      std::vector<std::shared_ptr<WaveClip>> clips { target.clip };
+      if (!target.clip->GetWarpGroup().empty())
+         clips = WarpCore::UnwarpGroup(
+            *target.track, target.clip->GetWarpGroup(),
+            ProjectTimeSignature::Get(project).GetTempo());
+      for (const auto& clip : clips)
+         clip->SetWarpExcluded(true);
+      report.push_back(
+         XO("\"%s\" is no longer matched to the project tempo and keeps its "
+            "own timing.")
+            .Format(name));
+   }
+   Finish(project, XO("Changed which clips are matched to the tempo"), report);
+}
+
+bool ClipAtCursorExcluded(const AudacityProject& project)
+{
+   const auto targets = ClipsAtCursor(const_cast<AudacityProject&>(project));
+   return !targets.empty() && targets.front().clip->IsWarpExcluded();
+}
+
 void SetGrid(const CommandContext& context, int subdivision)
 {
    if (!CheckMusicMode(context.project))
@@ -567,7 +836,25 @@ AttachedItem sAttachment {
          Command(
             wxT("MatchGridSixteenths"), XXO("&Sixteenths"),
             [](const CommandContext& context) { SetGrid(context, 4); },
-            AlwaysEnabledFlag, Checked(4)))),
+            AlwaysEnabledFlag, Checked(4))),
+      Menu(
+         wxT("ClipCorrections"), XXO("&Clip Corrections"),
+         Command(
+            wxT("HalveClipTempo"), XXO("&Halve Tempo of Clip"),
+            [](const CommandContext& context) { OnCorrectTempo(context, 0.5); },
+            AlwaysEnabledFlag),
+         Command(
+            wxT("DoubleClipTempo"), XXO("&Double Tempo of Clip"),
+            [](const CommandContext& context) { OnCorrectTempo(context, 2.0); },
+            AlwaysEnabledFlag),
+         Command(
+            wxT("SetOneHere"), XXO("Set the \"&One\" Here"), OnSetOneHere,
+            AlwaysEnabledFlag),
+         Command(
+            wxT("ExcludeClipFromMatching"),
+            XXO("&Exclude Clip from Matching to Tempo"), OnToggleExclusion,
+            AlwaysEnabledFlag,
+            Options {}.CheckTest(ClipAtCursorExcluded)))),
    { wxT("View/Basic"), { OrderingHint::After, wxT("MusicMode") } }
 };
 } // namespace

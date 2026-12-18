@@ -245,6 +245,7 @@ WaveClip::WaveClip(
    , mWarpOriginalRatio { orig.mWarpOriginalRatio }
    , mWarpInfo { orig.mWarpInfo }
    , mBeatAnalysis { orig.mBeatAnalysis }
+   , mWarpExcluded { orig.mWarpExcluded }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -290,6 +291,7 @@ WaveClip::WaveClip(
    : mCentShift { orig.mCentShift }
    , mClipEffects { orig.mClipEffects }
    , mWarpOriginalRatio { orig.mWarpOriginalRatio }
+   , mWarpExcluded { orig.mWarpExcluded }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -969,6 +971,7 @@ static constexpr auto WarpIndex_attr = "warpIndex";
 static constexpr auto WarpOriginalRatio_attr = "warpOriginalRatio";
 static constexpr auto WarpInfo_attr = "warpInfo";
 static constexpr auto BeatAnalysis_attr = "beatAnalysis";
+static constexpr auto WarpExcluded_attr = "warpExcluded";
 
 bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &attrs)
 {
@@ -1057,6 +1060,12 @@ bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &a
          {
             if (value.IsStringView())
                mWarpInfo = wxString(value.ToWString()).ToStdString(wxConvUTF8);
+         }
+         else if (attr == WarpExcluded_attr)
+         {
+            long excluded;
+            if (value.TryGet(excluded))
+               mWarpExcluded = excluded != 0;
          }
          else if (attr == BeatAnalysis_attr)
          {
@@ -1155,6 +1164,8 @@ void WaveClip::WriteXML(size_t ii, XMLWriter &xmlFile) const
       xmlFile.WriteAttr(WarpInfo_attr, wxString::FromUTF8(mWarpInfo));
    if (!mBeatAnalysis.empty())
       xmlFile.WriteAttr(BeatAnalysis_attr, wxString::FromUTF8(mBeatAnalysis));
+   if (mWarpExcluded)
+      xmlFile.WriteAttr(WarpExcluded_attr, 1);
    Attachments::ForEach([&](const WaveClipListener &listener){
       listener.WriteXMLAttributes(xmlFile);
    });

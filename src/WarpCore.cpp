@@ -376,60 +376,164 @@ Outcome WarpClip(
    return Outcome::Warped;
 }
 
+std::vector<std::shared_ptr<WaveClip>>
+UnwarpGroup(WaveTrack& track, const std::string& group, double currentTempo)
+{
+   std::vector<std::shared_ptr<WaveClip>> pieces;
+   if (group.empty())
+      return pieces;
+   for (const auto&& clip : track.Intervals())
+      if (clip->GetWarpGroup() == group)
+         pieces.push_back(clip);
+   if (pieces.empty())
+      return pieces;
+   std::sort(pieces.begin(), pieces.end(), [](const auto& a, const auto& b) {
+      return a->GetPlayStartTime() < b->GetPlayStartTime();
+   });
+   // Complete and untouched: each index once, in order
+   bool complete = true;
+   for (size_t k = 0; k < pieces.size() && complete; ++k)
+      complete = pieces[k]->GetWarpIndex() == static_cast<int>(k);
+   WarpInfo info;
+   complete = complete && Decode(pieces.front()->GetWarpInfo(), info);
+   if (complete)
+   {
+      auto& first = *pieces.front();
+      const double f = info.tempo / currentTempo;
+      const double shift = first.GetPlayStartTime() - info.chainStart * f;
+      const double restoredStart = info.originalStart * f + shift;
+      first.StretchBy(first.GetWarpOriginalRatio() / first.GetClipStretchRatio());
+      first.SetPlayStartTime(restoredStart);
+      first.TrimRightTo(
+         restoredStart +
+         info.visibleSamples / first.GetRate() * first.GetStretchRatio());
+      first.ClearWarp();
+      for (size_t k = 1; k < pieces.size(); ++k)
+         track.RemoveInterval(pieces[k]);
+      pieces.resize(1);
+      return pieces;
+   }
+   // Edited: give each run of touching pieces its original ratio again,
+   // one after the other from where the run starts
+   double runEnd = -1e300;
+   double position = 0;
+   for (auto& piece : pieces)
+   {
+      const bool touches =
+         std::abs(piece->GetPlayStartTime() - runEnd) < 1.5 / piece->GetRate();
+      runEnd = piece->GetPlayEndTime();
+      piece->StretchBy(piece->GetWarpOriginalRatio() / piece->GetClipStretchRatio());
+      if (touches)
+         piece->SetPlayStartTime(position);
+      position = piece->GetPlayEndTime();
+      piece->ClearWarp();
+   }
+   return pieces;
+}
+
 int UnwarpTrack(WaveTrack& track, double currentTempo)
 {
-   int count = 0;
-   std::map<std::string, std::vector<std::shared_ptr<WaveClip>>> groups;
+   std::vector<std::string> groups;
    for (const auto&& clip : track.Intervals())
-      if (!clip->GetWarpGroup().empty())
-         groups[clip->GetWarpGroup()].push_back(clip);
+      if (!clip->GetWarpGroup().empty() &&
+          std::find(groups.begin(), groups.end(), clip->GetWarpGroup()) ==
+             groups.end())
+         groups.push_back(clip->GetWarpGroup());
+   for (const auto& group : groups)
+      UnwarpGroup(track, group, currentTempo);
+   return static_cast<int>(groups.size());
+}
 
-   for (auto& [group, pieces] : groups)
+double SourceTimeAt(const WaveClip& clip, double t)
+{
+   return VisibleStart(clip) +
+          (t - clip.GetPlayStartTime()) / clip.GetStretchRatio();
+}
+
+double PlayTimeOf(const WaveClip& clip, double sourceTime)
+{
+   return clip.GetPlayStartTime() +
+          (sourceTime - VisibleStart(clip)) * clip.GetStretchRatio();
+}
+
+namespace
+{
+//! Counts the beats of the bars from the given "one"
+void Renumber(Analysis& analysis, size_t one, int beatsPerBar)
+{
+   const int n = std::max(1, beatsPerBar);
+   analysis.beatInBar.resize(analysis.beats.size());
+   for (size_t i = 0; i < analysis.beats.size(); ++i)
    {
-      ++count;
-      std::sort(pieces.begin(), pieces.end(), [](const auto& a, const auto& b) {
-         return a->GetPlayStartTime() < b->GetPlayStartTime();
-      });
-      // Complete and untouched: each index once, in order
-      bool complete = true;
-      for (size_t k = 0; k < pieces.size() && complete; ++k)
-         complete = pieces[k]->GetWarpIndex() == static_cast<int>(k);
-      WarpInfo info;
-      complete = complete && Decode(pieces.front()->GetWarpInfo(), info);
-      if (complete)
-      {
-         auto& first = *pieces.front();
-         const double f = info.tempo / currentTempo;
-         const double shift = first.GetPlayStartTime() - info.chainStart * f;
-         const double restoredStart = info.originalStart * f + shift;
-         first.StretchBy(
-            first.GetWarpOriginalRatio() / first.GetClipStretchRatio());
-         first.SetPlayStartTime(restoredStart);
-         first.TrimRightTo(
-            restoredStart +
-            info.visibleSamples / first.GetRate() * first.GetStretchRatio());
-         first.ClearWarp();
-         for (size_t k = 1; k < pieces.size(); ++k)
-            track.RemoveInterval(pieces[k]);
-         continue;
-      }
-      // Edited: give each run of touching pieces its original ratio again,
-      // one after the other from where the run starts
-      double runEnd = -1e300;
-      double position = 0;
-      for (auto& piece : pieces)
-      {
-         const bool touches = std::abs(piece->GetPlayStartTime() - runEnd) <
-                              1.5 / piece->GetRate();
-         runEnd = piece->GetPlayEndTime();
-         piece->StretchBy(
-            piece->GetWarpOriginalRatio() / piece->GetClipStretchRatio());
-         if (touches)
-            piece->SetPlayStartTime(position);
-         position = piece->GetPlayEndTime();
-         piece->ClearWarp();
-      }
+      const long long k = static_cast<long long>(i) - static_cast<long long>(one);
+      analysis.beatInBar[i] = static_cast<int>(((k % n) + n) % n);
    }
-   return count;
+}
+
+size_t FirstOne(const Analysis& analysis)
+{
+   for (size_t i = 0; i < analysis.beatInBar.size(); ++i)
+      if (analysis.beatInBar[i] == 0)
+         return i;
+   return 0;
+}
+} // namespace
+
+bool CorrectTempo(WaveClip& clip, double factor, int beatsPerBar)
+{
+   Analysis analysis;
+   if (!Decode(clip.GetBeatAnalysis(), analysis) || analysis.beats.size() < 4)
+      return false;
+   const size_t one = FirstOne(analysis);
+   Analysis corrected = analysis;
+   corrected.beats.clear();
+   size_t newOne = 0;
+   if (factor > 1)
+   {
+      // A beat in the middle of each beat
+      for (size_t i = 0; i < analysis.beats.size(); ++i)
+      {
+         if (i == one)
+            newOne = corrected.beats.size();
+         corrected.beats.push_back(analysis.beats[i]);
+         if (i + 1 < analysis.beats.size())
+            corrected.beats.push_back(
+               (analysis.beats[i] + analysis.beats[i + 1]) / 2);
+      }
+      corrected.bpm = analysis.bpm * 2;
+   }
+   else
+   {
+      // Every other beat, the "one" among them
+      for (size_t i = 0; i < analysis.beats.size(); ++i)
+         if (i % 2 == one % 2)
+         {
+            if (i == one)
+               newOne = corrected.beats.size();
+            corrected.beats.push_back(analysis.beats[i]);
+         }
+      if (corrected.beats.size() < 4)
+         return false;
+      corrected.bpm = analysis.bpm / 2;
+   }
+   Renumber(corrected, newOne, beatsPerBar);
+   clip.SetBeatAnalysis(Encode(corrected));
+   return true;
+}
+
+std::optional<double>
+SetDownbeat(WaveClip& clip, double sourceTime, int beatsPerBar)
+{
+   Analysis analysis;
+   if (!Decode(clip.GetBeatAnalysis(), analysis) || analysis.beats.empty())
+      return {};
+   size_t nearest = 0;
+   for (size_t i = 1; i < analysis.beats.size(); ++i)
+      if (std::abs(analysis.beats[i] - sourceTime) <
+          std::abs(analysis.beats[nearest] - sourceTime))
+         nearest = i;
+   Renumber(analysis, nearest, beatsPerBar);
+   clip.SetBeatAnalysis(Encode(analysis));
+   return analysis.beats[nearest];
 }
 } // namespace WarpCore
