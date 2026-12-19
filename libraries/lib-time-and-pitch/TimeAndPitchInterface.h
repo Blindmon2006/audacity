@@ -40,11 +40,18 @@ public:
       bool preserveFormants = false;
       //! Audacity-DAW: shift of the formants on top (1 = none)
       double formantFactor = 1.0;
+      //! Audacity-DAW: the ratios change while playing (sliding stretch):
+      //! never take the shortcut of passing the audio through
+      bool dynamic = false;
    };
 
    virtual void GetSamples(float* const*, size_t) = 0;
    virtual void OnCentShiftChange(int cents) = 0;
    virtual void OnFormantPreservationChange(bool preserve) = 0;
+   //! Audacity-DAW: new ratios from now on (sliding stretch); called
+   //! between GetSamples() calls. Default: none
+   virtual void SetLiveRatios(
+      double timeRatio, double pitchRatio, double formantFactor);
 
    virtual ~TimeAndPitchInterface();
 };

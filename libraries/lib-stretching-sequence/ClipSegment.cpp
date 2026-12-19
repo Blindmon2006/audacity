@@ -33,17 +33,30 @@ GetStretchingParameters(const ClipInterface& clip)
    return params;
 }
 
-// Audacity-DAW: the clip's own method; Prisma for a time ratio that varies
-// (warp chains)
+// Audacity-DAW: whether the time ratio follows the clip's schedule (warp
+// chains, and sliding stretches played by Prisma)
+bool UsesSchedule(const ClipInterface& clip, PlaybackDirection direction)
+{
+   return direction == PlaybackDirection::forward &&
+          (!clip.HasGlide() || clip.GetStretchEngine() <= 0) &&
+          !clip.GetTimeRatioSchedule().empty();
+}
+
+// Audacity-DAW: the clip's own method; Prisma for a schedule
 std::unique_ptr<TimeAndPitchInterface> MakeStretcher(
    const ClipInterface& clip, TimeAndPitchSource& source,
-   PlaybackDirection direction)
+   PlaybackDirection direction, double playTime)
 {
-   const auto params = GetStretchingParameters(clip);
+   auto params = GetStretchingParameters(clip);
+   if (clip.HasGlide())
+   {
+      clip.GlideAt(
+         playTime, params.timeRatio, params.pitchRatio, params.formantFactor);
+      params.dynamic = true;
+   }
    const int engine = clip.GetStretchEngine();
-   if ((!clip.GetTimeRatioSchedule().empty() &&
-        direction == PlaybackDirection::forward) ||
-       engine <= 0 || engine >= NumStretchEngines)
+   if (UsesSchedule(clip, direction) || engine <= 0 ||
+       engine >= NumStretchEngines)
       return std::make_unique<PrismaTimeAndPitch>(
          clip.GetRate(), clip.NChannels(), source, params);
    return CreateTimeAndPitch(static_cast<StretchEngine>(engine),
@@ -81,7 +94,8 @@ ClipSegment::ClipSegment(
     , mPreserveFormants { clip.GetPitchAndSpeedPreset() ==
                           PitchAndSpeedPreset::OptimizeForVoice }
     , mCentShift { clip.GetCentShift() }
-    , mStretcher { MakeStretcher(clip, mSource, direction) }
+    , mStretcher { MakeStretcher(clip, mSource, direction,
+         durationToDiscard - mPrerollDuration) }
     , mOnSemitoneShiftChangeSubscription { clip.SubscribeToCentShiftChange(
          [this](int cents) {
             mCentShift = cents;
@@ -99,7 +113,7 @@ ClipSegment::ClipSegment(
    // Audacity-DAW: a time ratio varying along the clip (warp chain), from
    // the first sample read on
    if (auto schedule = clip.GetTimeRatioSchedule();
-       !schedule.empty() && direction == PlaybackDirection::forward)
+       UsesSchedule(clip, direction))
    {
       const double start = mSource.GetStartSample().as_double();
       std::vector<std::pair<double, double>> shifted;
@@ -112,6 +126,20 @@ ClipSegment::ClipSegment(
       shifted.insert(shifted.begin(), { 0.0, current });
       static_cast<PrismaTimeAndPitch&>(*mStretcher)
          .SetTimeRatioSchedule(std::move(shifted));
+      // Audacity-DAW: a sliding pitch, the same way
+      if (auto pitches = clip.GetPitchSchedule(); !pitches.empty())
+      {
+         std::vector<std::pair<double, double>> shiftedPitches;
+         double currentPitch = pitches.front().second;
+         for (const auto& [position, ratio] : pitches)
+            if (position <= start)
+               currentPitch = ratio;
+            else
+               shiftedPitches.emplace_back(position - start, ratio);
+         shiftedPitches.insert(shiftedPitches.begin(), { 0.0, currentPitch });
+         static_cast<PrismaTimeAndPitch&>(*mStretcher)
+            .SetPitchSchedule(std::move(shiftedPitches));
+      }
    }
 
    // Audacity-DAW: clip effects (forward playback only)
@@ -123,6 +151,13 @@ ClipSegment::ClipSegment(
          });
    mPrerollRemaining = std::min(mTotalNumSamplesToProduce,
       sampleCount { mPrerollDuration * clip.GetRate() + 0.5 });
+
+   // Audacity-DAW: sliding stretch (forward playback)
+   if (clip.HasGlide() && direction == PlaybackDirection::forward)
+   {
+      mGlideClip = &clip;
+      mGlideStart = durationToDiscard - mPrerollDuration;
+   }
 }
 
 ClipSegment::~ClipSegment()
@@ -151,7 +186,28 @@ void ClipSegment::ReadStretched(float* const* buffers, size_t numSamples)
    // The stretched clip, then silence (clip effects may read beyond the end)
    const auto numFromClip = limitSampleBufferSize(
       numSamples, mTotalNumSamplesToProduce - mTotalNumSamplesStretched);
-   if (numFromClip > 0)
+   if (numFromClip > 0 && mGlideClip)
+   {
+      // Audacity-DAW: sliding stretch: new ratios every 256 samples
+      constexpr size_t step = 256;
+      const auto nChannels = mSource.NChannels();
+      std::vector<float*> pointers(nChannels);
+      for (size_t done = 0; done < numFromClip;)
+      {
+         const size_t n = std::min(step, numFromClip - done);
+         double timeRatio, pitchRatio, formantFactor;
+         mGlideClip->GlideAt(mGlideStart +
+               (mTotalNumSamplesStretched.as_double() + done) /
+                  mGlideClip->GetRate(),
+            timeRatio, pitchRatio, formantFactor);
+         mStretcher->SetLiveRatios(timeRatio, pitchRatio, formantFactor);
+         for (size_t c = 0; c < nChannels; ++c)
+            pointers[c] = buffers[c] + done;
+         mStretcher->GetSamples(pointers.data(), n);
+         done += n;
+      }
+   }
+   else if (numFromClip > 0)
       mStretcher->GetSamples(buffers, numFromClip);
    for (auto i = 0u; i < mSource.NChannels(); ++i)
       std::fill(buffers[i] + numFromClip, buffers[i] + numSamples, 0.f);

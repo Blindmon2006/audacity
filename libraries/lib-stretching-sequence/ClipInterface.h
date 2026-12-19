@@ -92,6 +92,17 @@ public:
    virtual int GetStretchEngine() const;
    //! Audacity-DAW: shift of the formants in semitones. Default: 0
    virtual double GetFormantSemitones() const;
+
+   //! Audacity-DAW: a sliding stretch (tempo, pitch and formants changing
+   //! along the clip). Default: none
+   virtual bool HasGlide() const;
+   //! Audacity-DAW: the ratios at `time` seconds after the play start, for
+   //! a clip with a glide (time ratio = output / input)
+   virtual void GlideAt(double time, double& timeRatio, double& pitchRatio,
+      double& formantFactor) const;
+   //! Audacity-DAW: the pitch ratio along the clip, like
+   //! GetTimeRatioSchedule(). Default: none (constant)
+   virtual std::vector<std::pair<double, double>> GetPitchSchedule() const;
 };
 
 using ClipConstHolders = std::vector<std::shared_ptr<const ClipInterface>>;

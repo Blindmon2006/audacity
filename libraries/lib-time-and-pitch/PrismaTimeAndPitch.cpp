@@ -99,19 +99,53 @@ struct PrismaTimeAndPitch::Engine
       return it->second;
    }
 
-   double AlphaAt(double x) const { return TimeRatioAt(x) * mPitchRatio; }
+   //! Audacity-DAW: pitch ratio varying along the input (sliding stretch),
+   //! like the time ratio schedule. The resampling follows it through the
+   //! frames' positions, so that the timing stays exact
+   void SetPitchSchedule(std::vector<std::pair<double, double>> schedule)
+   {
+      mPitchSchedule = std::move(schedule);
+   }
+
+   static double ValueAt(
+      const std::vector<std::pair<double, double>> &schedule, double x)
+   {
+      auto it = std::upper_bound(schedule.begin(), schedule.end(), x,
+         [](double value, const auto &entry){ return value < entry.first; });
+      if (it != schedule.begin())
+         --it;
+      return it->second;
+   }
+
+   double PitchAt(double x) const
+   {
+      return mPitchSchedule.empty() ? mPitchRatio : ValueAt(mPitchSchedule, x);
+   }
+
+   double AlphaAt(double x) const { return TimeRatioAt(x) * PitchAt(x); }
+
+   //! The next point after x where a schedule changes (or b)
+   double NextBreak(double x, double b) const
+   {
+      double next = b;
+      for (const auto *schedule : { &mSchedule, &mPitchSchedule }) {
+         auto it = std::upper_bound(schedule->begin(), schedule->end(), x,
+            [](double value, const auto &entry){ return value < entry.first; });
+         if (it != schedule->end())
+            next = std::min(next, it->first);
+      }
+      return next;
+   }
 
    //! Integral of alpha from a to b (a <= b)
    double IntegrateAlpha(double a, double b) const
    {
-      if (mSchedule.empty() || b <= a)
+      if ((mSchedule.empty() && mPitchSchedule.empty()) || b <= a)
          return Alpha() * (b - a);
       double sum = 0;
       double x = a;
       while (x < b) {
-         auto it = std::upper_bound(mSchedule.begin(), mSchedule.end(), x,
-            [](double value, const auto &entry){ return value < entry.first; });
-         const double next = it == mSchedule.end() ? b : std::min(b, it->first);
+         const double next = NextBreak(x, b);
          sum += AlphaAt(x) * (next - x);
          x = next;
       }
@@ -123,19 +157,48 @@ struct PrismaTimeAndPitch::Engine
    {
       return (mPreserve ? mPitchRatio : 1.0) / mFormantFactor;
    }
+   double ScaleAt(double x) const
+   {
+      return (mPreserve ? PitchAt(x) : 1.0) / mFormantFactor;
+   }
+
+   //! Audacity-DAW: the input position of a position in the stretched
+   //! signal, from the frames placed so far
+   double InputAt(double s) const
+   {
+      if (mFramePlaces.empty())
+         return 0;
+      auto it = std::upper_bound(mFramePlaces.begin(), mFramePlaces.end(), s,
+         [](double value, const auto &entry){ return value < entry.first; });
+      if (it == mFramePlaces.begin())
+         return it->second;
+      if (it == mFramePlaces.end())
+         return mFramePlaces.back().second;
+      const auto &b = *it;
+      const auto &a = *(it - 1);
+      return b.first > a.first
+         ? a.second + (b.second - a.second) * (s - a.first) / (b.first - a.first)
+         : a.second;
+   }
 
    void Produce(float *const *output, size_t count)
    {
       if (!mStarted)
          Start();
       for (size_t j = 0; j < count; ++j) {
-         const double ratio = mPitchRatio;
+         // Audacity-DAW: with a pitch schedule, the ratio for the input that
+         // made this part of the stretched signal
+         const double ratio = mPitchSchedule.empty()
+            ? mPitchRatio : PitchAt(InputAt(mOutPosition));
          const bool copy = std::abs(ratio - 1.0) < 1e-12 &&
             mOutPosition == std::floor(mOutPosition);
          double halfWidth = 0;
          if (!copy) {
+            // (only the anti-aliasing cutoff depends on the ratio)
+            const auto cutoff = [](double r) { return std::min(1.0, 1.0 / r); };
             if (!mInterpolator ||
-                std::abs(mInterpolator->Ratio() - ratio) > 1e-12) {
+                std::abs(cutoff(mInterpolator->Ratio()) - cutoff(ratio)) >
+                   0.002 * cutoff(ratio)) {
                mInterpolator = std::make_unique<SincInterpolator>(ratio);
                mWeights.resize(mInterpolator->MaxTaps());
             }
@@ -165,6 +228,9 @@ struct PrismaTimeAndPitch::Engine
          mOutPosition += ratio;
       }
       TrimTsm(static_cast<long long>(std::floor(mOutPosition)) - 4096);
+      while (mFramePlaces.size() > 2 &&
+             mFramePlaces[1].first < mOutPosition - 4096)
+         mFramePlaces.pop_front();
    }
 
 private:
@@ -374,6 +440,10 @@ private:
       frame.centre = centre;
       frame.position = static_cast<long long>(std::nearbyint(
          Position(double(centre), frame.inRegion, frame.regionStart)));
+      if (!mPitchSchedule.empty() &&
+          (mFramePlaces.empty() ||
+           double(frame.position) > mFramePlaces.back().first))
+         mFramePlaces.emplace_back(double(frame.position), double(centre));
       frame.spectra.resize(mC);
       std::vector<Complex> mix(Bins, Complex{});
       for (int c = 0; c < mC; ++c) {
@@ -429,7 +499,7 @@ private:
 
    bool Gains(long long centre, std::vector<double> &gains)
    {
-      const double scale = Scale();
+      const double scale = ScaleAt(double(centre));
       if (std::abs(scale - 1.0) <= 1e-6)
          return false;
       const long long i = std::max<long long>(0,
@@ -613,6 +683,8 @@ private:
    std::vector<std::pair<double, double>> mSchedule;
    bool mPreserve{ false };
    double mFormantFactor{ 1.0 };
+   std::vector<std::pair<double, double>> mPitchSchedule;
+   std::deque<std::pair<double, double>> mFramePlaces;
 
    // Input
    std::vector<std::vector<float>> mIn;
@@ -682,7 +754,8 @@ PrismaTimeAndPitch::PrismaTimeAndPitch(int sampleRate, size_t numChannels,
    , mAudioSource{ audioSource }
    , mParameters{ parameters }
 {
-   if (!TimeAndPitchInterface::IsPassThroughMode(mParameters.timeRatio) ||
+   if (mParameters.dynamic ||
+       !TimeAndPitchInterface::IsPassThroughMode(mParameters.timeRatio) ||
        mParameters.pitchRatio != 1. ||
        std::abs(mParameters.formantFactor - 1.0) > 1e-9)
       Initialize();
@@ -700,6 +773,7 @@ void PrismaTimeAndPitch::Initialize()
       mParameters.preserveFormants);
    engine->SetFormantFactor(mParameters.formantFactor);
    engine->SetSchedule(mSchedule);
+   engine->SetPitchSchedule(mPitchSchedule);
    mEngine = std::move(engine);
 }
 
@@ -714,6 +788,16 @@ void PrismaTimeAndPitch::SetTimeRatioSchedule(
       Initialize();
    else if (mEngine)
       mEngine->SetSchedule(mSchedule);
+}
+
+void PrismaTimeAndPitch::SetPitchSchedule(
+   std::vector<std::pair<double, double>> schedule)
+{
+   mPitchSchedule = std::move(schedule);
+   if (!mEngine && !mPitchSchedule.empty())
+      Initialize();
+   else if (mEngine)
+      mEngine->SetPitchSchedule(mPitchSchedule);
 }
 
 void PrismaTimeAndPitch::GetSamples(float *const *output, size_t outputLen)
@@ -731,6 +815,21 @@ void PrismaTimeAndPitch::OnCentShiftChange(int cents)
    else
       mEngine->SetRatios(mParameters.timeRatio, mParameters.pitchRatio,
          mParameters.preserveFormants);
+}
+
+void PrismaTimeAndPitch::SetLiveRatios(
+   double timeRatio, double pitchRatio, double formantFactor)
+{
+   mParameters.timeRatio = timeRatio;
+   mParameters.pitchRatio = pitchRatio;
+   mParameters.formantFactor = formantFactor;
+   if (!mEngine)
+      Initialize();
+   else {
+      mEngine->SetRatios(mParameters.timeRatio, mParameters.pitchRatio,
+         mParameters.preserveFormants);
+      mEngine->SetFormantFactor(formantFactor);
+   }
 }
 
 void PrismaTimeAndPitch::OnFormantPreservationChange(bool preserve)

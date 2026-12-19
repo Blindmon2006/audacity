@@ -22421,3 +22421,37 @@ msgstr ""
 "Die Auswahl enthält Clips, die ans Projekttempo angeglichen sind. Nimm sie "
 "zuerst vom Angleichen aus (Ansicht > Clip-Korrekturen) oder schalte das "
 "Angleichen aus."
+
+msgid "&Kind:"
+msgstr "&Art:"
+
+msgid "Tempo and pitch separately"
+msgstr "Tempo und Tonhöhe getrennt"
+
+msgid "Record (tempo and pitch together)"
+msgstr "Schallplatte (Tempo und Tonhöhe gemeinsam)"
+
+#, no-c-format
+msgid "&Start speed (% of original):"
+msgstr "&Startgeschwindigkeit (% des Originals):"
+
+#, no-c-format
+msgid "Start speed (% of original)"
+msgstr "Startgeschwindigkeit (% des Originals)"
+
+#, no-c-format
+msgid "E&nd speed (% of original):"
+msgstr "E&ndgeschwindigkeit (% des Originals):"
+
+#, no-c-format
+msgid "End speed (% of original)"
+msgstr "Endgeschwindigkeit (% des Originals)"
+
+msgid "Formant shift at the st&art (semitones):"
+msgstr "Formantverschiebung am Anfan&g (Halbtöne):"
+
+msgid "Formant shift at the en&d (semitones):"
+msgstr "Formantverschiebung am En&de (Halbtöne):"
+
+msgid "Rendering clips sped up more than tenfold"
+msgstr "Clips mit mehr als zehnfacher Geschwindigkeit werden berechnet"

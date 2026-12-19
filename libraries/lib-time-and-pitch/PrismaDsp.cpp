@@ -393,18 +393,24 @@ SincInterpolator::SincInterpolator(double ratio) : mRatio{ ratio }
 {
    mCutoff = std::min(1.0, 1.0 / ratio);
    mHalfWidth = SincZeros / mCutoff;
-   const int size = SincZeros * SincTableResolution + 2;
-   mTable.resize(size);
-   const double i0Beta = BesselI0(KaiserBeta);
-   for (int i = 0; i < size; ++i) {
-      const double u = double(i) / SincTableResolution;   // zero crossings
-      const double r = u / SincZeros;
-      const double win = r >= 1.0
-         ? 0.0
-         : BesselI0(KaiserBeta * std::sqrt(1.0 - r * r)) / i0Beta;
-      const double sinc = u == 0.0 ? 1.0 : std::sin(Pi * u) / (Pi * u);
-      mTable[i] = sinc * win;
-   }
+   // Audacity-DAW: the windowed sinc does not depend on the ratio; computed
+   // once (rebuilding interpolators often, for sliding pitch, stays cheap)
+   static const std::vector<double> table = [] {
+      const int size = SincZeros * SincTableResolution + 2;
+      std::vector<double> result(size);
+      const double i0Beta = BesselI0(KaiserBeta);
+      for (int i = 0; i < size; ++i) {
+         const double u = double(i) / SincTableResolution;   // zero crossings
+         const double r = u / SincZeros;
+         const double win = r >= 1.0
+            ? 0.0
+            : BesselI0(KaiserBeta * std::sqrt(1.0 - r * r)) / i0Beta;
+         const double sinc = u == 0.0 ? 1.0 : std::sin(Pi * u) / (Pi * u);
+         result[i] = sinc * win;
+      }
+      return result;
+   }();
+   mTable = table;
    // Polyphase bank for Weights()
    mTaps = 2 * (static_cast<int>(std::ceil(mHalfWidth)) + 1);
    mBank.resize(size_t(PolyphasePhases + 1) * mTaps);

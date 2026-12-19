@@ -13,6 +13,13 @@
 #include "LoadEffects.h"
 
 #include <wx/slider.h>
+#include <wx/checkbox.h>
+#include <wx/choice.h>
+#include <wx/panel.h>
+#include <wx/valgen.h>
+#include <algorithm>
+
+#include "PitchShiftEngines.h"
 
 #include "ShuttleGui.h"
 #include "../widgets/valnum.h"
@@ -24,7 +31,14 @@ enum
    ID_PitchHalfStepsStart,
    ID_PitchHalfStepsEnd,
    ID_PitchPercentChangeStart,
-   ID_PitchPercentChangeEnd
+   ID_PitchPercentChangeEnd,
+   // Audacity-DAW
+   ID_Mode,
+   ID_HighQuality,
+   ID_Engine,
+   ID_FormantMode,
+   ID_SpeedStart,
+   ID_SpeedEnd,
 };
 
 namespace{ BuiltinEffectsModule::Registration< EffectTimeScale > reg; }
@@ -38,6 +52,14 @@ BEGIN_EVENT_TABLE(EffectTimeScale, wxEvtHandler)
    EVT_TEXT(ID_PitchPercentChangeEnd, EffectTimeScale::OnText_PitchPercentChangeEnd)
    EVT_SLIDER(ID_RatePercentChangeStart, EffectTimeScale::OnSlider_RatePercentChangeStart)
    EVT_SLIDER(ID_RatePercentChangeEnd, EffectTimeScale::OnSlider_RatePercentChangeEnd)
+   EVT_CHOICE(ID_Mode, EffectTimeScale::OnChoice_Options)
+   EVT_CHECKBOX(ID_HighQuality, EffectTimeScale::OnChoice_Options)
+   EVT_CHOICE(ID_Engine, EffectTimeScale::OnChoice_Options)
+   EVT_CHOICE(ID_FormantMode, EffectTimeScale::OnChoice_Options)
+   EVT_TEXT(ID_SpeedStart, EffectTimeScale::OnText_Speed)
+   EVT_TEXT(ID_SpeedEnd, EffectTimeScale::OnText_Speed)
+   EVT_SLIDER(ID_SpeedStart, EffectTimeScale::OnSlider_SpeedStart)
+   EVT_SLIDER(ID_SpeedEnd, EffectTimeScale::OnSlider_SpeedEnd)
 END_EVENT_TABLE()
 
 std::unique_ptr<EffectEditor> EffectTimeScale::PopulateOrExchange(
@@ -48,6 +70,50 @@ std::unique_ptr<EffectEditor> EffectTimeScale::PopulateOrExchange(
    S.SetBorder(5);
    S.AddSpace(0, 5);
 
+   // Audacity-DAW: kind of sliding stretch
+   S.StartMultiColumn(2, wxALIGN_CENTER);
+   {
+      mModeChoice = S.Id(ID_Mode).AddChoice(XXO("&Kind:"), {
+         /* i18n-hint: kind of sliding stretch: tempo and pitch each by
+            its own values */
+         XO("Tempo and pitch separately"),
+         /* i18n-hint: kind of sliding stretch: like a record or tape whose
+            speed changes, so that the pitch follows the speed */
+         XO("Record (tempo and pitch together)") });
+   }
+   S.EndMultiColumn();
+
+   // Record: start and end speed
+   mRecordPanel = S.StartPanel();
+   {
+      S.StartMultiColumn(2, wxALIGN_CENTER);
+      {
+         m_pTextCtrl_SpeedStart = S.Id(ID_SpeedStart)
+            .Validator<FloatingPointValidator<double>>(
+               2, &mSpeedStart, NumValidatorStyle::NO_TRAILING_ZEROES,
+               SpeedStart.min, SpeedStart.max)
+            .AddTextBox(XXO("&Start speed (% of original):"), L"", 12);
+         m_pSlider_SpeedStart = S.Id(ID_SpeedStart)
+            .Name(XO("Start speed (% of original)"))
+            .Style(wxSL_HORIZONTAL)
+            .AddSlider({}, int(SpeedStart.def), int(SpeedStart.max),
+               int(SpeedStart.min));
+         m_pTextCtrl_SpeedEnd = S.Id(ID_SpeedEnd)
+            .Validator<FloatingPointValidator<double>>(
+               2, &mSpeedEnd, NumValidatorStyle::NO_TRAILING_ZEROES,
+               SpeedEnd.min, SpeedEnd.max)
+            .AddTextBox(XXO("E&nd speed (% of original):"), L"", 12);
+         m_pSlider_SpeedEnd = S.Id(ID_SpeedEnd)
+            .Name(XO("End speed (% of original)"))
+            .Style(wxSL_HORIZONTAL)
+            .AddSlider({}, int(SpeedEnd.def), int(SpeedEnd.max),
+               int(SpeedEnd.min));
+      }
+      S.EndMultiColumn();
+   }
+   S.EndPanel();
+
+   mSeparatePanel = S.StartPanel();
    S.StartMultiColumn(2, wxALIGN_CENTER);
    {
       // Rate Start
@@ -144,7 +210,162 @@ std::unique_ptr<EffectEditor> EffectTimeScale::PopulateOrExchange(
    }
    S.EndMultiColumn();
 
+   // Audacity-DAW: method and formants
+   S.StartMultiColumn(2, wxALIGN_CENTER);
+   {
+      mHighQualityCheckBox = S.Id(ID_HighQuality)
+         .Validator<wxGenericValidator>(&mHighQuality)
+         .AddCheckBox(XXO("&Use high quality stretching"), mHighQuality);
+   }
+   S.EndMultiColumn();
+   mEnginePanel = S.StartPanel();
+   {
+      S.StartMultiColumn(2, wxALIGN_CENTER);
+      {
+         using PitchShiftEngines::Engine;
+         mEngineChoice = S.Id(ID_Engine).AddChoice(XXO("&Engine:"), {
+            XO("Prisma"), XO("Rubber Band R3"), XO("Rubber Band R2 (faster)"),
+            XO("Signalsmith Stretch"), XO("SBSMS (previous method)") });
+         mEngineValues = { int(Engine::Prisma), int(Engine::RubberBand),
+            int(Engine::RubberBandR2), int(Engine::Signalsmith),
+            int(Engine::SBSMS) };
+      }
+      S.EndMultiColumn();
+   }
+   S.EndPanel();
+   mFormantPanel = S.StartPanel();
+   {
+      S.StartMultiColumn(2, wxALIGN_CENTER);
+      {
+         mFormantChoice = S.Id(ID_FormantMode)
+            .AddChoice(XXO("&Formant correction:"), {});
+      }
+      S.EndMultiColumn();
+   }
+   S.EndPanel();
+   mFormantShiftPanel = S.StartPanel();
+   {
+      S.StartMultiColumn(2, wxALIGN_CENTER);
+      {
+         S.Validator<FloatingPointValidator<double>>(
+               2, &mFormantStart, NumValidatorStyle::NO_TRAILING_ZEROES,
+               FormantStart.min, FormantStart.max)
+            .AddTextBox(XXO("Formant shift at the st&art (semitones):"), L"", 8);
+         S.Validator<FloatingPointValidator<double>>(
+               2, &mFormantEnd, NumValidatorStyle::NO_TRAILING_ZEROES,
+               FormantEnd.min, FormantEnd.max)
+            .AddTextBox(XXO("Formant shift at the en&d (semitones):"), L"", 8);
+      }
+      S.EndMultiColumn();
+   }
+   S.EndPanel();
+   S.EndPanel();
+
    return nullptr;
+}
+
+// Audacity-DAW
+int EffectTimeScale::SelectedEngine() const
+{
+   if (!mEngineChoice)
+      return mEngine;
+   const int index = mEngineChoice->GetSelection();
+   return index >= 0 && index < int(mEngineValues.size()) ?
+      mEngineValues[index] : mEngine;
+}
+
+int EffectTimeScale::SelectedFormantMode() const
+{
+   if (!mFormantChoice)
+      return mFormantMode;
+   const int index = mFormantChoice->GetSelection();
+   return index >= 0 && index < int(mFormantValues.size()) ?
+      mFormantValues[index] : mFormantMode;
+}
+
+void EffectTimeScale::FillFormantChoice(bool highQuality)
+{
+   if (!mFormantChoice)
+      return;
+   using PitchShiftEngines::Formants;
+   const int current = mFormantChoice->GetCount() > 0 ?
+      SelectedFormantMode() : mFormantMode;
+   mFormantChoice->Clear();
+   mFormantValues.clear();
+   const auto add = [&](const TranslatableString &name, Formants mode) {
+      mFormantChoice->Append(name.Translation());
+      mFormantValues.push_back(int(mode));
+   };
+   add(XO("Off"), Formants::Off);
+   add(XO("Speaking voice (PSOLA)"), Formants::Speech);
+   add(XO("Speaking voice (spectral)"), Formants::Simple);
+   if (highQuality)
+      add(XO("Professional (music and singing)"), Formants::Professional);
+   const auto it =
+      std::find(mFormantValues.begin(), mFormantValues.end(), current);
+   mFormantChoice->SetSelection(
+      it == mFormantValues.end() ? 0 : int(it - mFormantValues.begin()));
+   mFormantChoiceHighQuality = highQuality;
+}
+
+void EffectTimeScale::UpdatePanels()
+{
+   if (!mModeChoice || !mRecordPanel || !mSeparatePanel || !mEnginePanel ||
+       !mFormantPanel || !mFormantShiftPanel || !mHighQualityCheckBox)
+      return;
+   const bool record = mModeChoice->GetSelection() == 1;
+   const bool highQuality = mHighQualityCheckBox->GetValue();
+   const bool sbsms = highQuality &&
+      SelectedEngine() == int(PitchShiftEngines::Engine::SBSMS);
+   if (highQuality != mFormantChoiceHighQuality)
+      FillFormantChoice(highQuality);
+   const bool shift = !sbsms &&
+      SelectedFormantMode() != int(PitchShiftEngines::Formants::Off);
+   bool changed = false;
+   const auto show = [&](wxWindow *window, bool shown) {
+      if (window->IsShown() != shown) {
+         window->Show(shown);
+         changed = true;
+      }
+   };
+   show(mRecordPanel, record);
+   show(mSeparatePanel, !record);
+   show(mEnginePanel, highQuality);
+   show(mFormantPanel, !sbsms);
+   show(mFormantShiftPanel, shift);
+   if (changed && mUIParent) {
+      mUIParent->Layout();
+      if (auto top = wxGetTopLevelParent(mUIParent))
+         top->Fit();
+   }
+}
+
+void EffectTimeScale::OnChoice_Options(wxCommandEvent &)
+{
+   UpdatePanels();
+}
+
+void EffectTimeScale::OnText_Speed(wxCommandEvent &)
+{
+   if (!EffectEditor::EnableApply(
+      mUIParent, mUIParent->TransferDataFromWindow()))
+      return;
+   if (m_pSlider_SpeedStart)
+      m_pSlider_SpeedStart->SetValue(int(mSpeedStart + 0.5));
+   if (m_pSlider_SpeedEnd)
+      m_pSlider_SpeedEnd->SetValue(int(mSpeedEnd + 0.5));
+}
+
+void EffectTimeScale::OnSlider_SpeedStart(wxCommandEvent & evt)
+{
+   mSpeedStart = double(evt.GetInt());
+   m_pTextCtrl_SpeedStart->GetValidator()->TransferToWindow();
+}
+
+void EffectTimeScale::OnSlider_SpeedEnd(wxCommandEvent & evt)
+{
+   mSpeedEnd = double(evt.GetInt());
+   m_pTextCtrl_SpeedEnd->GetValidator()->TransferToWindow();
 }
 
 bool EffectTimeScale::TransferDataToWindow(const EffectSettings &)
@@ -157,6 +378,22 @@ bool EffectTimeScale::TransferDataToWindow(const EffectSettings &)
    Update_Slider_RatePercentChangeStart();
    Update_Slider_RatePercentChangeEnd();
 
+   // Audacity-DAW
+   if (mModeChoice)
+      mModeChoice->SetSelection(std::clamp(mMode, 0, 1));
+   if (mEngineChoice) {
+      const auto it =
+         std::find(mEngineValues.begin(), mEngineValues.end(), mEngine);
+      mEngineChoice->SetSelection(
+         it == mEngineValues.end() ? 0 : int(it - mEngineValues.begin()));
+   }
+   FillFormantChoice(mHighQuality);
+   if (m_pSlider_SpeedStart)
+      m_pSlider_SpeedStart->SetValue(int(mSpeedStart + 0.5));
+   if (m_pSlider_SpeedEnd)
+      m_pSlider_SpeedEnd->SetValue(int(mSpeedEnd + 0.5));
+   UpdatePanels();
+
    return true;
 }
 
@@ -166,6 +403,15 @@ bool EffectTimeScale::TransferDataFromWindow(EffectSettings &)
    {
       return false;
    }
+
+   // Audacity-DAW
+   if (mModeChoice)
+      mMode = std::max(0, mModeChoice->GetSelection());
+   mEngine = SelectedEngine();
+   mFormantMode = SelectedFormantMode();
+   // Hidden values must not act
+   if (mFormantShiftPanel && !mFormantShiftPanel->IsShown())
+      mFormantStart = mFormantEnd = 0.0;
 
    return true;
 }

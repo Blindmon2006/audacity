@@ -104,9 +104,12 @@ WaveTrack::IntervalHolder GetRenderedCopy(
    // Leave 1 second of raw, unstretched audio before and after visible region
    // to give the algorithm a chance to be in a steady state when reaching the
    // play boundaries.
-   const auto tmpPlayStartTime =
+   // Audacity-DAW: not for a sliding stretch, which is spread over the
+   // visible region
+   const bool glide = interval.HasGlide();
+   const auto tmpPlayStartTime = glide ? originalPlayStartTime :
       std::max(interval.GetSequenceStartTime(), originalPlayStartTime - stretchRatio);
-   const auto tmpPlayEndTime =
+   const auto tmpPlayEndTime = glide ? originalPlayEndTime :
       std::min(interval.GetSequenceEndTime(), originalPlayEndTime + stretchRatio);
    interval.TrimLeftTo(tmpPlayStartTime);
    interval.TrimRightTo(tmpPlayEndTime);
@@ -124,10 +127,25 @@ WaveTrack::IntervalHolder GetRenderedCopy(
    // Audacity-DAW: the clip's own method and formant shift
    params.formantFactor =
       std::pow(2., interval.GetFormantSemitones() / 12.);
+   if (glide)
+   {
+      interval.GlideAt(
+         0, params.timeRatio, params.pitchRatio, params.formantFactor);
+      params.dynamic = true;
+   }
+   const bool prisma = interval.GetStretchEngine() <= 0 ||
+      interval.GetStretchEngine() >= NumStretchEngines;
    const auto pStretcher = CreateTimeAndPitch(
       static_cast<StretchEngine>(interval.GetStretchEngine()),
       interval.GetRate(), numChannels, stretcherSource, params);
    auto& stretcher = *pStretcher;
+   if (glide && prisma)
+   {
+      static_cast<PrismaTimeAndPitch&>(stretcher).SetTimeRatioSchedule(
+         interval.GetTimeRatioSchedule());
+      static_cast<PrismaTimeAndPitch&>(stretcher).SetPitchSchedule(
+         interval.GetPitchSchedule());
+   }
 
    // Post-rendering sample counts, i.e., stretched units
    const auto totalNumOutSamples =
@@ -139,8 +157,15 @@ WaveTrack::IntervalHolder GetRenderedCopy(
 
    while (numOutSamples < totalNumOutSamples)
    {
-      const auto numSamplesToGet =
-         limitSampleBufferSize(blockSize, totalNumOutSamples - numOutSamples);
+      const auto numSamplesToGet = limitSampleBufferSize(
+         glide ? 256 : blockSize, totalNumOutSamples - numOutSamples);
+      if (glide)
+      {
+         double timeRatio, pitchRatio, formantFactor;
+         interval.GlideAt(numOutSamples.as_double() / interval.GetRate(),
+            timeRatio, pitchRatio, formantFactor);
+         stretcher.SetLiveRatios(timeRatio, pitchRatio, formantFactor);
+      }
       stretcher.GetSamples(container.Get(), numSamplesToGet);
       constSamplePtr data[2];
       data[0] = reinterpret_cast<constSamplePtr>(container.Get()[0]);

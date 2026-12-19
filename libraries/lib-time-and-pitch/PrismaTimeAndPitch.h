@@ -33,12 +33,17 @@ public:
    void GetSamples(float *const *, size_t) override;
    void OnCentShiftChange(int cents) override;
    void OnFormantPreservationChange(bool preserve) override;
+   void SetLiveRatios(
+      double timeRatio, double pitchRatio, double formantFactor) override;
 
    /*! Audacity-DAW: a time ratio that changes along the input (warping to
     the project tempo). Pairs of input position (in samples from the first
     one pulled) and the ratio from there on; sorted. Replaces the time ratio
     of the parameters. Call before the first GetSamples(). */
    void SetTimeRatioSchedule(std::vector<std::pair<double, double>> schedule);
+   /*! Audacity-DAW: the same for the pitch ratio (sliding stretch); the
+    timing stays exact while the pitch slides */
+   void SetPitchSchedule(std::vector<std::pair<double, double>> schedule);
 
 private:
    struct Engine;
@@ -50,4 +55,5 @@ private:
    Parameters mParameters;
    std::unique_ptr<Engine> mEngine;
    std::vector<std::pair<double, double>> mSchedule;
+   std::vector<std::pair<double, double>> mPitchSchedule;
 };

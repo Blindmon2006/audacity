@@ -16,6 +16,7 @@
 #include "CRTPBase.h"
 #include "SampleFormat.h"
 #include "ClipInterface.h"
+#include "ClipGlide.h"
 #include "XMLTagHandler.h"
 #include "SampleCount.h"
 #include "AudioSegmentSampleView.h"
@@ -400,6 +401,16 @@ public:
    int GetStretchEngine() const override { return mStretchEngine; }
    void SetStretchEngine(int engine) { mStretchEngine = engine; }
    double GetFormantSemitones() const override { return mFormantSemitones; }
+
+   //! Audacity-DAW: sliding stretch kept with the clip
+   const ClipGlide& GetGlide() const { return mGlide; }
+   void SetGlide(const ClipGlide& glide) { mGlide = glide; }
+   bool HasGlide() const override { return mGlide.active; }
+   void GlideAt(double time, double& timeRatio, double& pitchRatio,
+      double& formantFactor) const override;
+   double PlayTimeToVisibleSample(double time) const override;
+   std::vector<std::pair<double, double>> GetTimeRatioSchedule() const override;
+   std::vector<std::pair<double, double>> GetPitchSchedule() const override;
    void SetFormantSemitones(double semitones)
    {
       mFormantSemitones = semitones;
@@ -1004,6 +1015,7 @@ private:
    bool mWarpExcluded { false };
    int mStretchEngine { 0 };
    double mFormantSemitones { 0.0 };
+   ClipGlide mGlide;
 
    // Used in GetStretchRatio which computes the factor, by which the sample
    // interval is multiplied, to get a realtime duration.

@@ -62,7 +62,26 @@ protected:
    double m_PitchPercentChangeStart;
    double m_PitchPercentChangeEnd;
 
+   // Audacity-DAW: applied at once as a sliding stretch of the clips
+   //! 0: tempo and pitch separately; 1: like a record (pitch follows speed)
+   int mMode;
+   bool mHighQuality;
+   //! PitchShiftEngines::Engine
+   int mEngine;
+   //! PitchShiftEngines::Formants
+   int mFormantMode;
+   double mFormantStart;
+   double mFormantEnd;
+   //! Record mode: speed in percent of the original
+   double mSpeedStart;
+   double mSpeedEnd;
+
    const EffectParameterMethods& Parameters() const override;
+
+private:
+   bool ProcessAsGlide();
+
+protected:
 
    static constexpr EffectParameter RatePercentStart {
       &TimeScaleBase::m_RatePercentChangeStart,
@@ -111,6 +130,30 @@ protected:
       -50.0,
       100.0,
       1
+   };
+   static constexpr EffectParameter Mode {
+      &TimeScaleBase::mMode, L"Mode", 0, 0, 1, 1
+   };
+   static constexpr EffectParameter HighQuality {
+      &TimeScaleBase::mHighQuality, L"HighQuality", true, false, true, 1
+   };
+   static constexpr EffectParameter Engine {
+      &TimeScaleBase::mEngine, L"Engine", 4, 0, 4, 1
+   };
+   static constexpr EffectParameter FormantMode {
+      &TimeScaleBase::mFormantMode, L"FormantMode", 0, 0, 3, 1
+   };
+   static constexpr EffectParameter FormantStart {
+      &TimeScaleBase::mFormantStart, L"FormantShiftStart", 0.0, -12.0, 12.0, 1
+   };
+   static constexpr EffectParameter FormantEnd {
+      &TimeScaleBase::mFormantEnd, L"FormantShiftEnd", 0.0, -12.0, 12.0, 1
+   };
+   static constexpr EffectParameter SpeedStart {
+      &TimeScaleBase::mSpeedStart, L"SpeedPercentStart", 100.0, 0.0, 400.0, 1
+   };
+   static constexpr EffectParameter SpeedEnd {
+      &TimeScaleBase::mSpeedEnd, L"SpeedPercentEnd", 100.0, 0.0, 400.0, 1
    };
 };
 

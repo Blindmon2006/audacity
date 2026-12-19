@@ -146,6 +146,17 @@ public:
       ApplyFormants();
    }
 
+   void SetLiveRatios(
+      double timeRatio, double pitchRatio, double formantFactor) override
+   {
+      mParameters.timeRatio = timeRatio;
+      mParameters.pitchRatio = pitchRatio;
+      mParameters.formantFactor = formantFactor;
+      mStretcher->setTimeRatio(timeRatio);
+      mStretcher->setPitchScale(pitchRatio);
+      ApplyFormants();
+   }
+
 private:
    void ApplyFormants()
    {
@@ -240,6 +251,16 @@ public:
       ApplyPitch();
    }
 
+   void SetLiveRatios(
+      double timeRatio, double pitchRatio, double formantFactor) override
+   {
+      mParameters.timeRatio = timeRatio;
+      mParameters.pitchRatio = pitchRatio;
+      mParameters.formantFactor = formantFactor;
+      mRate = 1.0 / timeRatio;
+      ApplyPitch();
+   }
+
 private:
    void ApplyPitch()
    {
@@ -259,7 +280,7 @@ private:
    TimeAndPitchSource& mSource;
    const size_t mNumChannels;
    Parameters mParameters;
-   const double mRate;
+   double mRate;
    signalsmith::stretch::SignalsmithStretch<float> mStretch;
    PullBuffers mPull;
    double mInputDue { 0.0 };
@@ -348,6 +369,12 @@ public:
    {
    }
 
+   void SetLiveRatios(double timeRatio, double pitchRatio, double) override
+   {
+      mSoundTouch.setTempo(1.0 / timeRatio);
+      mSoundTouch.setPitch(pitchRatio);
+   }
+
 private:
    TimeAndPitchSource& mSource;
    const size_t mNumChannels;
@@ -368,8 +395,8 @@ public:
        : mSource { source }
        , mNumChannels { numChannels }
        , mStep { 1.0 / timeRatio }
-       , mInterpolator { mStep }
-       , mWeights(mInterpolator.MaxTaps())
+       , mInterpolator { std::make_unique<PrismaDsp::SincInterpolator>(mStep) }
+       , mWeights(mInterpolator->MaxTaps())
        , mInput(numChannels)
        , mPull { numChannels, PullBlock }
    {
@@ -377,7 +404,7 @@ public:
 
    void GetSamples(float* const* output, size_t count) override
    {
-      const double halfWidth = mInterpolator.HalfWidth();
+      const double halfWidth = mInterpolator->HalfWidth();
       for (size_t j = 0; j < count; ++j)
       {
          while (mBase + static_cast<long long>(mInput[0].size()) <=
@@ -390,7 +417,7 @@ public:
          }
          long long first = 0;
          const int taps =
-            mInterpolator.Weights(mPosition, first, mWeights.data());
+            mInterpolator->Weights(mPosition, first, mWeights.data());
          for (size_t c = 0; c < mNumChannels; ++c)
          {
             double sum = 0;
@@ -424,11 +451,30 @@ public:
    {
    }
 
+   void SetLiveRatios(double timeRatio, double, double) override
+   {
+      const double step = 1.0 / std::max(timeRatio, 1e-3);
+      if (std::abs(step - mStep) <= 1e-9 * mStep)
+         return;
+      mStep = step;
+      // The filter only needs to change with the speed when speeding up
+      // (against aliasing); rebuild it when that changes noticeably
+      const double cutoffStep = std::max(1.0, step);
+      if (std::abs(cutoffStep - mInterpolator->Ratio()) >
+          0.002 * mInterpolator->Ratio() ||
+          (mInterpolator->Ratio() > 1.0) != (step > 1.0))
+      {
+         mInterpolator =
+            std::make_unique<PrismaDsp::SincInterpolator>(cutoffStep);
+         mWeights.resize(mInterpolator->MaxTaps());
+      }
+   }
+
 private:
    TimeAndPitchSource& mSource;
    const size_t mNumChannels;
-   const double mStep;
-   PrismaDsp::SincInterpolator mInterpolator;
+   double mStep;
+   std::unique_ptr<PrismaDsp::SincInterpolator> mInterpolator;
    std::vector<double> mWeights;
    std::vector<std::vector<double>> mInput;
    long long mBase { 0 };
@@ -444,6 +490,8 @@ public:
       int sampleRate, size_t numChannels, TimeAndPitchSource& source,
       const Parameters& parameters)
        : mParameters { parameters }
+       , mSampleRate { sampleRate }
+       , mNumChannels { numChannels }
    {
       SpeechPitchShifter::Settings settings;
       settings.pitchRatio = parameters.pitchRatio;
@@ -482,6 +530,23 @@ public:
    {
    }
 
+   void SetLiveRatios(
+      double timeRatio, double pitchRatio, double formantFactor) override
+   {
+      mStream->SetPitchRatio(pitchRatio);
+      mStream->SetFormantRatio(std::max(0.5, formantFactor));
+      if (!mStretch && !IsPassThroughMode(timeRatio))
+      {
+         Parameters stretch;
+         stretch.timeRatio = timeRatio;
+         stretch.dynamic = true;
+         mStretch = std::make_unique<PrismaTimeAndPitch>(
+            mSampleRate, mNumChannels, mStreamSource, stretch);
+      }
+      else if (mStretch)
+         mStretch->SetLiveRatios(timeRatio, 1.0, 1.0);
+   }
+
 private:
    struct StreamSource final : TimeAndPitchSource
    {
@@ -497,6 +562,8 @@ private:
    };
 
    Parameters mParameters;
+   const int mSampleRate;
+   const size_t mNumChannels;
    std::unique_ptr<SpeechPitchShifter::Stream> mStream;
    StreamSource mStreamSource { *this };
    std::unique_ptr<PrismaTimeAndPitch> mStretch;
@@ -508,7 +575,7 @@ std::unique_ptr<TimeAndPitchInterface> CreateTimeAndPitch(
    TimeAndPitchSource& source,
    const TimeAndPitchInterface::Parameters& parameters)
 {
-   const bool passThrough =
+   const bool passThrough = !parameters.dynamic &&
       TimeAndPitchInterface::IsPassThroughMode(parameters.timeRatio) &&
       parameters.pitchRatio == 1.0 &&
       std::abs(parameters.formantFactor - 1.0) <= 1e-9;
@@ -544,7 +611,7 @@ std::unique_ptr<TimeAndPitchInterface> CreateTimeAndPitch(
    case StretchEngine::Varispeed:
       if (parameters.pitchRatio == 1.0)
       {
-         if (TimeAndPitchInterface::IsPassThroughMode(parameters.timeRatio))
+         if (passThrough)
             break;
          return std::make_unique<VarispeedTimeAndPitch>(
             numChannels, source, parameters.timeRatio);

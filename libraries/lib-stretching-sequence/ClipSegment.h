@@ -78,5 +78,9 @@ private:
    std::unique_ptr<ClipEffectChain> mEffects;
    //! Samples taken from the stretcher (the effects may read ahead)
    sampleCount mTotalNumSamplesStretched = 0;
+   //! Audacity-DAW: sliding stretch: the clip, and the play time of the
+   //! first sample produced
+   const ClipInterface* mGlideClip { nullptr };
+   double mGlideStart { 0.0 };
    sampleCount mPrerollRemaining = 0;
 };

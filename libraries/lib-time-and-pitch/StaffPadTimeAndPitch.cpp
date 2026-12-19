@@ -95,7 +95,7 @@ StaffPadTimeAndPitch::StaffPadTimeAndPitch(
    if (mParameters.preserveFormants)
       mFormantShifter.Reset(
          GetFftSize(sampleRate, parameters.preserveFormants));
-   if (
+   if (mParameters.dynamic ||
       !TimeAndPitchInterface::IsPassThroughMode(mParameters.timeRatio) ||
       // No need for sophisticated comparison for pitch ratio, as our UI doesn't
       // allow changes smaller than a cent.
@@ -162,6 +162,17 @@ void StaffPadTimeAndPitch::OnCentShiftChange(int cents)
    else
       mTimeAndPitch->setTimeStretchAndPitchFactor(
          mParameters.timeRatio, mParameters.pitchRatio);
+}
+
+void StaffPadTimeAndPitch::SetLiveRatios(
+   double timeRatio, double pitchRatio, double)
+{
+   mParameters.timeRatio = timeRatio;
+   mParameters.pitchRatio = pitchRatio;
+   if (!mTimeAndPitch)
+      InitializeStretcher();
+   else
+      mTimeAndPitch->setTimeStretchAndPitchFactor(timeRatio, pitchRatio);
 }
 
 void StaffPadTimeAndPitch::OnFormantPreservationChange(bool preserve)

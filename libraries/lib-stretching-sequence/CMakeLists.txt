@@ -17,6 +17,7 @@ set( SOURCES
    AudioSegmentSampleView.h
    ClipEffects.cpp
    ClipEffects.h
+   ClipGlide.h
    ClipInterface.cpp
    ClipInterface.h
    ClipSegment.cpp

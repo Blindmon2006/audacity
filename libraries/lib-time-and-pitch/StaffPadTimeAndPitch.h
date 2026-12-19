@@ -14,6 +14,8 @@ public:
    void GetSamples(float* const*, size_t) override;
    void OnCentShiftChange(int cents) override;
    void OnFormantPreservationChange(bool preserve) override;
+   void SetLiveRatios(
+      double timeRatio, double pitchRatio, double formantFactor) override;
 
 private:
    bool IllState() const;

@@ -16,9 +16,12 @@
 #include "StatefulEffectUIServices.h"
 #include "TimeScaleBase.h"
 #include <wx/weakref.h>
+#include <vector>
 
 class wxSlider;
 class wxTextCtrl;
+class wxCheckBox;
+class wxChoice;
 class ShuttleGui;
 
 class EffectTimeScale : public TimeScaleBase, public StatefulEffectUIServices
@@ -43,6 +46,16 @@ private:
    void OnSlider_RatePercentChangeEnd(wxCommandEvent & evt);
    void OnCheckBox_PreAnalyze(wxCommandEvent & evt);
 
+   // Audacity-DAW
+   void OnChoice_Options(wxCommandEvent & evt);
+   void OnText_Speed(wxCommandEvent & evt);
+   void OnSlider_SpeedStart(wxCommandEvent & evt);
+   void OnSlider_SpeedEnd(wxCommandEvent & evt);
+   int SelectedEngine() const;
+   int SelectedFormantMode() const;
+   void FillFormantChoice(bool highQuality);
+   void UpdatePanels();
+
    void Update_Text_RatePercentChangeStart();
    void Update_Text_RatePercentChangeEnd();
    void Update_Text_PitchPercentChangeStart();
@@ -62,6 +75,24 @@ private:
    wxTextCtrl *m_pTextCtrl_PitchHalfStepsEnd;
    wxTextCtrl *m_pTextCtrl_PitchPercentChangeStart;
    wxTextCtrl *m_pTextCtrl_PitchPercentChangeEnd;
+
+   // Audacity-DAW
+   wxChoice *mModeChoice{};
+   wxWindow *mRecordPanel{};
+   wxWindow *mSeparatePanel{};
+   wxTextCtrl *m_pTextCtrl_SpeedStart{};
+   wxTextCtrl *m_pTextCtrl_SpeedEnd{};
+   wxSlider *m_pSlider_SpeedStart{};
+   wxSlider *m_pSlider_SpeedEnd{};
+   wxCheckBox *mHighQualityCheckBox{};
+   wxWindow *mEnginePanel{};
+   wxChoice *mEngineChoice{};
+   std::vector<int> mEngineValues;
+   wxWindow *mFormantPanel{};
+   wxChoice *mFormantChoice{};
+   std::vector<int> mFormantValues;
+   bool mFormantChoiceHighQuality{ false };
+   wxWindow *mFormantShiftPanel{};
 };
 
 #endif // __AUDACITY_EFFECT_TIMESCALE

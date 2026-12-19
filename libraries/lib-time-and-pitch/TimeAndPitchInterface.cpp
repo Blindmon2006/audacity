@@ -10,3 +10,7 @@ bool TimeAndPitchInterface::IsPassThroughMode(double stretchRatio)
 {
    return std::fabs(stretchRatio - 1.) < 1e-6;
 }
+
+void TimeAndPitchInterface::SetLiveRatios(double, double, double)
+{
+}

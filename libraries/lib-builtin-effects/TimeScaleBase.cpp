@@ -17,13 +17,25 @@
 
 #include "TimeScaleBase.h"
 #include "MemoryX.h"
+#include "ClipGlide.h"
+#include "ClipPropertyEffects.h"
+#include "EffectOutputTracks.h"
+#include "LabelTrack.h"
+#include "PitchShiftEngines.h"
+#include "SyncLock.h"
+#include "TimeAndPitchEngines.h"
+#include "TimeWarper.h"
+#include "WaveClip.h"
+#include "WaveTrack.h"
+#include <algorithm>
 #include <cmath>
 
 const EffectParameterMethods& TimeScaleBase::Parameters() const
 {
    static CapturedParameters<
       TimeScaleBase, RatePercentStart, RatePercentEnd, HalfStepsStart,
-      HalfStepsEnd, PitchPercentStart, PitchPercentEnd>
+      HalfStepsEnd, PitchPercentStart, PitchPercentEnd, Mode, HighQuality,
+      Engine, FormantMode, FormantStart, FormantEnd, SpeedStart, SpeedEnd>
       parameters;
    return parameters;
 }
@@ -87,12 +99,18 @@ double TimeScaleBase::CalcPreviewInputLength(
    }
    else
    {
-      double rateStart1 = PercentChangeToRatio(m_RatePercentChangeStart);
-      double rateEnd1 = PercentChangeToRatio(m_RatePercentChangeEnd);
-      double tOut = previewLength / inputLength;
-      double t = SBSMSBase::getInvertedStretchedTime(
-         rateStart1, rateEnd1, slideTypeRate, tOut);
-      return t * inputLength;
+      // Audacity-DAW: the input that gives previewLength of output
+      ClipGlide glide;
+      glide.sourceStart = 0;
+      glide.sourceEnd = inputLength;
+      glide.rateStart = mMode == 1 ? mSpeedStart / 100.0 :
+                                     PercentChangeToRatio(m_RatePercentChangeStart);
+      glide.rateEnd = mMode == 1 ? mSpeedEnd / 100.0 :
+                                   PercentChangeToRatio(m_RatePercentChangeEnd);
+      if (!(glide.rateStart + glide.rateEnd > 0))
+         return inputLength;
+      return std::clamp(glide.SourceAt(std::min(previewLength,
+         glide.Duration())), 0.0, inputLength);
    }
 }
 
@@ -104,6 +122,12 @@ std::any TimeScaleBase::BeginPreview(const EffectSettings& settings)
 
 bool TimeScaleBase::Process(EffectInstance& instance, EffectSettings& settings)
 {
+   // Audacity-DAW: applied at once as a sliding stretch of the clips, played
+   // live; only SBSMS still computes here
+   if (!(mMode == 0 && mHighQuality &&
+         mEngine == static_cast<int>(PitchShiftEngines::Engine::SBSMS)))
+      return ProcessAsGlide();
+
    double pitchStart1 = PercentChangeToRatio(m_PitchPercentChangeStart);
    double pitchEnd1 = PercentChangeToRatio(m_PitchPercentChangeEnd);
    double rateStart1 = PercentChangeToRatio(m_RatePercentChangeStart);
@@ -120,6 +144,190 @@ bool TimeScaleBase::Process(EffectInstance& instance, EffectSettings& settings)
       rateStart1, rateEnd1, pitchStart1, pitchEnd1, slideTypeRate,
       slideTypePitch, false, false, false);
    return SBSMSBase::Process(instance, settings);
+}
+
+namespace
+{
+//! Input (project) time to output time of a sliding stretch
+class GlideTimeWarper final : public TimeWarper
+{
+public:
+   explicit GlideTimeWarper(const ClipGlide& glide)
+       : mGlide { glide }
+   {
+   }
+   double Warp(double originalTime) const override
+   {
+      return mGlide.sourceStart + mGlide.TauAt(originalTime);
+   }
+
+private:
+   const ClipGlide mGlide;
+};
+} // namespace
+
+bool TimeScaleBase::ProcessAsGlide()
+{
+   using namespace PitchShiftEngines;
+   const bool record = mMode == 1;
+   // The glide over the selection; "source" here is project time
+   ClipGlide glide;
+   glide.sourceStart = mT0;
+   glide.sourceEnd = mT1;
+   if (record)
+   {
+      glide.rateStart = mSpeedStart / 100.0;
+      glide.rateEnd = mSpeedEnd / 100.0;
+   }
+   else
+   {
+      glide.rateStart = PercentChangeToRatio(m_RatePercentChangeStart);
+      glide.rateEnd = PercentChangeToRatio(m_RatePercentChangeEnd);
+      glide.centsStart = m_PitchHalfStepsStart * 100.0;
+      glide.centsEnd = m_PitchHalfStepsEnd * 100.0;
+   }
+   if (!(glide.rateStart >= 0 && glide.rateEnd >= 0 &&
+         glide.rateStart + glide.rateEnd > 0) ||
+       !(mT1 > mT0))
+      return false;
+
+   // Formants and the method
+   int engine = record ? static_cast<int>(StretchEngine::Varispeed) :
+                         ClipPropertyEffects::LiveEngine(mHighQuality, mEngine);
+   bool preserve = false;
+   if (!record)
+   {
+      const auto formants = static_cast<Formants>(
+         std::clamp(mFormantMode, 0, NumFormantModes - 1));
+      if (formants != Formants::Off)
+      {
+         glide.formantStart = mFormantStart;
+         glide.formantEnd = mFormantEnd;
+      }
+      const bool shift = glide.formantStart != 0 || glide.formantEnd != 0;
+      switch (formants)
+      {
+      case Formants::Off:
+         break;
+      case Formants::Simple:
+         preserve = true;
+         if (!shift)
+            engine = static_cast<int>(StretchEngine::AudacityVoice);
+         else if (!mHighQuality)
+            engine = static_cast<int>(StretchEngine::Prisma);
+         break;
+      case Formants::Professional:
+         preserve = true;
+         if (!mHighQuality)
+            engine = static_cast<int>(StretchEngine::Speech);
+         break;
+      case Formants::Speech:
+      default:
+         engine = static_cast<int>(StretchEngine::Speech);
+         break;
+      }
+      if (shift && engine == static_cast<int>(StretchEngine::RubberBandR2))
+         engine = static_cast<int>(StretchEngine::RubberBandR3);
+   }
+
+   // Preview: the start of the selection only, so the glide ends earlier
+   if (bPreview && previewSelectedDuration > mT1 - mT0)
+   {
+      ClipGlide whole = glide;
+      whole.sourceEnd = mT0 + previewSelectedDuration;
+      const double tau = whole.TauAt(mT1);
+      glide.rateEnd = whole.RateAt(tau);
+      glide.centsEnd = whole.CentsAt(tau);
+      glide.formantEnd = whole.FormantAt(tau);
+   }
+
+   if (ClipPropertyEffects::RefuseMatchedClips(
+          inputTracks(), mT0, mT1, GetName()))
+      return false;
+
+   RegionTimeWarper warper {
+      mT0, mT1, std::make_unique<GlideTimeWarper>(glide)
+   };
+   const double outEnd = warper.Warp(mT1);
+   const double delta = outEnd - mT1;
+   const bool mustSync = delta != 0;
+
+   // Clips that already have a stretch or pitch in the selection are
+   // rendered first
+   EffectOutputTracks outputs { *mTracks, GetType(), { { mT0, mT1 } }, true };
+   bool good = true;
+   outputs.Get().Any().VisitWhile(good,
+      [&](auto&& fallthrough) {
+         return [&](LabelTrack& lt) {
+            if (!(lt.GetSelected() ||
+                  (mustSync && SyncLock::IsSyncLockSelected(lt))))
+               return fallthrough();
+            lt.WarpLabels(warper);
+         };
+      },
+      [&](auto&& fallthrough) {
+         return [&](WaveTrack& track) {
+            if (!track.GetSelected())
+               return fallthrough();
+            const double eps = 0.5 / track.GetRate();
+            for (const double t : { mT0, mT1 })
+               for (const auto&& clip : track.Intervals())
+                  if (clip->GetPlayStartTime() < t - eps &&
+                      t + eps < clip->GetPlayEndTime())
+                  {
+                     track.SplitAt(t);
+                     break;
+                  }
+            auto clips = track.SortedIntervalArray();
+            if (delta > 0)
+               std::reverse(clips.begin(), clips.end());
+            for (const auto& clip : clips)
+            {
+               const double a = clip->GetPlayStartTime();
+               const double b = clip->GetPlayEndTime();
+               if (a >= mT1 - eps)
+                  clip->ShiftBy(delta);
+               else if (a >= mT0 - eps && b <= mT1 + eps && b > a)
+               {
+                  const double ta = glide.TauAt(a);
+                  const double tb = glide.TauAt(b);
+                  const double rate = clip->GetRate();
+                  ClipGlide own;
+                  own.active = true;
+                  own.sourceStart =
+                     clip->TimeToSamples(clip->GetTrimLeft()).as_double() /
+                     rate;
+                  own.sourceEnd = own.sourceStart +
+                     clip->GetVisibleSampleCount().as_double() / rate;
+                  own.rateStart = glide.RateAt(ta);
+                  own.rateEnd = glide.RateAt(tb);
+                  own.centsStart = glide.CentsAt(ta);
+                  own.centsEnd = glide.CentsAt(tb);
+                  own.formantStart = glide.FormantAt(ta);
+                  own.formantEnd = glide.FormantAt(tb);
+                  if (!(own.rateStart + own.rateEnd > 0) || !(tb > ta))
+                     continue;
+                  clip->StretchBy((tb - ta) / (b - a));
+                  clip->SetPlayStartTime(mT0 + ta);
+                  clip->SetStretchEngine(engine);
+                  clip->SetPitchAndSpeedPreset(
+                     preserve ? PitchAndSpeedPreset::OptimizeForVoice :
+                                PitchAndSpeedPreset::Default);
+                  clip->SetGlide(own);
+               }
+            }
+            ClipPropertyEffects::RenderTooFast(track, mT0, outEnd);
+         };
+      },
+      [&](Track& t) {
+         if (mustSync && SyncLock::IsSyncLockSelected(t))
+            t.SyncLockAdjust(mT1, outEnd);
+      });
+   if (!good)
+      return false;
+   outputs.Commit();
+   mT1 = outEnd;
+   return true;
 }
 
 double TimeScaleBase::PercentChangeToRatio(double percentChange)
