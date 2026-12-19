@@ -22,6 +22,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace SpeechPitchShifter {
@@ -42,7 +43,27 @@ using ProgressCallback = std::function<bool(double)>;
 //! Processes all channels together (pitch analysis on their sum), in place.
 //! Length and timing are kept.
 //! @return false if cancelled or the input is unusable
-bool Process(double sampleRate, std::vector<std::vector<float>> &channels,
+TIME_AND_PITCH_API bool Process(double sampleRate, std::vector<std::vector<float>> &channels,
    const Settings &settings, const ProgressCallback &progress = {});
+
+//! Live version, for playing clips: the same method on a stream, in
+//! overlapping pieces; output sample k belongs to input sample k (it looks
+//! about half a second ahead). Without the overall loudness correction.
+class TIME_AND_PITCH_API Stream
+{
+public:
+   using Pull = std::function<void(float *const *, size_t)>;
+   Stream(double sampleRate, size_t numChannels, Pull pull,
+      const Settings &settings);
+   ~Stream();
+   void SetPitchRatio(double ratio);
+   //! At least 0.5
+   void SetFormantRatio(double ratio);
+   void Produce(float *const *output, size_t count);
+
+private:
+   struct Impl;
+   std::unique_ptr<Impl> mImpl;
+};
 
 }

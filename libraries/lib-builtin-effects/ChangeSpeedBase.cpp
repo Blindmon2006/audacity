@@ -288,6 +288,8 @@ std::optional<bool> ChangeSpeedBase::ProcessAsClipSpeed()
                   else
                      clip.SetCentShift(clip.GetCentShift() + cents);
                });
+            ClipPropertyEffects::RenderTooFast(
+               track, mT0, mT0 + (mT1 - mT0) * mFactor);
          };
       },
       [&](Track& t) {

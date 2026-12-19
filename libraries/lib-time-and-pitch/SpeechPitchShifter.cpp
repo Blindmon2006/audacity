@@ -36,7 +36,8 @@ struct PitchTrack {
 
 //! YIN pitch estimation (de Cheveigné & Kawahara 2002) on a decimated copy
 PitchTrack AnalysePitch(const std::vector<float> &mono, double sampleRate,
-   const Settings &settings, const ProgressCallback &progress, bool &cancelled)
+   const Settings &settings, const ProgressCallback &progress, bool &cancelled,
+   double *runningMaxEnergy = nullptr)
 {
    PitchTrack track;
 
@@ -69,6 +70,11 @@ PitchTrack AnalysePitch(const std::vector<float> &mono, double sampleRate,
          e += double(x[start + j]) * x[start + j];
       energy[f] = e / window;
       maxEnergy = std::max(maxEnergy, energy[f]);
+   }
+   // Live: loudest so far, not of the whole recording
+   if (runningMaxEnergy) {
+      maxEnergy = std::max(maxEnergy, *runningMaxEnergy);
+      *runningMaxEnergy = maxEnergy;
    }
    const double gate = maxEnergy * 1e-4; // -40 dB
 
@@ -520,6 +526,301 @@ bool Process(double sampleRate, std::vector<std::vector<float>> &channels,
    }
    channels.swap(output);
    return true;
+}
+
+
+// ------------------------------------------------------------------ live
+
+struct Stream::Impl
+{
+   Impl(double sampleRate, size_t numChannels, Pull pull,
+      const Settings &settings)
+      : rate{ sampleRate }
+      , nCh{ numChannels }
+      , pull{ std::move(pull) }
+      , settings{ settings }
+      , core{ std::max<long long>(1024, std::llround(0.25 * sampleRate)) }
+      , context{ std::max<long long>(1024, std::llround(0.2 * sampleRate)) }
+      // Furthest a grain reaches back: two periods of the lowest pitch, at
+      // formant ratios down to one half
+      , reach{ static_cast<long long>(
+           std::ceil(2 * sampleRate / settings.minF0 / 0.5)) + 16 }
+      , input(numChannels)
+      , voiced(numChannels)
+      , rest(numChannels)
+      , pullBuffers(numChannels)
+   {}
+
+   void Produce(float *const *output, size_t count)
+   {
+      const long long need = emitted + static_cast<long long>(count);
+      while (processed - reach < need)
+         ProcessChunk();
+      double power = 0;
+      for (size_t c = 0; c < nCh; ++c)
+         for (size_t j = 0; j < count; ++j) {
+            const long long i = emitted + static_cast<long long>(j) - accBase;
+            const float v = voiced[c][i] / std::max(1.0f, weights[i]) +
+               rest[c][i];
+            output[c][j] = v;
+            power += double(v) * v;
+         }
+      // Keep the loudness of the input, slowly (as the offline version does
+      // for the whole recording)
+      const double decay = std::pow(powerDecay, double(count));
+      outPower = outPower * decay + power / nCh;
+      double gain = lastGain;
+      if (outPower > 1e-9 && inPower > 1e-9)
+         gain = std::clamp(std::sqrt(inPower / outPower), 0.7, 1.4);
+      for (size_t j = 0; j < count; ++j) {
+         const float g = float(lastGain + (gain - lastGain) * (j + 1) / count);
+         for (size_t c = 0; c < nCh; ++c)
+            output[c][j] *= g;
+      }
+      lastGain = gain;
+      emitted = need;
+      // Forget what is out
+      const long long drop = emitted - accBase;
+      if (drop > 65536) {
+         for (size_t c = 0; c < nCh; ++c) {
+            voiced[c].erase(voiced[c].begin(), voiced[c].begin() + drop);
+            rest[c].erase(rest[c].begin(), rest[c].begin() + drop);
+         }
+         weights.erase(weights.begin(), weights.begin() + drop);
+         accBase += drop;
+      }
+   }
+
+   void EnsureInput(long long end)
+   {
+      while (inBase + static_cast<long long>(input[0].size()) < end) {
+         const size_t n = static_cast<size_t>(std::min<long long>(4096,
+            end - inBase - static_cast<long long>(input[0].size())));
+         std::vector<float*> pointers;
+         for (auto &buffer : pullBuffers) {
+            buffer.resize(n);
+            pointers.push_back(buffer.data());
+         }
+         pull(pointers.data(), n);
+         for (size_t c = 0; c < nCh; ++c)
+            input[c].insert(input[c].end(), pullBuffers[c].begin(),
+               pullBuffers[c].begin() + n);
+      }
+   }
+
+   void EnsureAccumulators(long long end)
+   {
+      const auto size = static_cast<size_t>(end - accBase);
+      if (weights.size() >= size)
+         return;
+      weights.resize(size, 0.0f);
+      for (size_t c = 0; c < nCh; ++c) {
+         voiced[c].resize(size, 0.0f);
+         rest[c].resize(size, 0.0f);
+      }
+   }
+
+   void ProcessChunk()
+   {
+      const long long start = processed;
+      const long long end = start + core;
+      const long long ws = std::max<long long>(0, start - context);
+      const long long we = end + context;
+      EnsureInput(we);
+      EnsureAccumulators(we + reach);
+      const auto length = static_cast<size_t>(we - ws);
+      std::vector<std::vector<float>> x(nCh);
+      std::vector<float> mono(length, 0.0f);
+      for (size_t c = 0; c < nCh; ++c) {
+         const auto first = input[c].begin() + (ws - inBase);
+         x[c].assign(first, first + length);
+         for (size_t i = 0; i < length; ++i)
+            mono[i] += x[c][i] / nCh;
+      }
+      {
+         // Input loudness, for the loudness of the output
+         double power = 0;
+         for (long long i = start; i < end; ++i)
+            for (size_t c = 0; c < nCh; ++c)
+               power += double(x[c][i - ws]) * x[c][i - ws];
+         inPower = inPower * std::pow(powerDecay, double(end - start)) +
+            power / nCh;
+      }
+      bool cancelled = false;
+      const auto track = AnalysePitch(
+         mono, rate, settings, {}, cancelled, &runningMaxEnergy);
+      auto marks = PlaceMarks(mono, rate, track);
+      RefineMarks(mono, marks);
+
+      const double alpha = settings.pitchRatio;
+      const double formant = settings.formantRatio;
+      for (size_t c = 0; c < nCh; ++c) {
+         const auto periodic = PeriodicPart(x[c], marks);
+         auto &acc = voiced[c];
+
+         // The aperiodic rest of this chunk's core
+         if (formant == 1.0) {
+            for (long long i = start; i < end; ++i)
+               rest[c][i - accBase] +=
+                  x[c][i - ws] - periodic[static_cast<size_t>(i - ws)];
+         }
+         else {
+            const double hop = 0.005 * rate;
+            const auto firstGrid =
+               static_cast<long long>(std::ceil(start / hop));
+            for (long long g = firstGrid; g * hop < end; ++g) {
+               const double centre = g * hop;
+               const long long first = static_cast<long long>(
+                  std::ceil(centre - hop));
+               const long long last = static_cast<long long>(
+                  std::floor(centre + hop));
+               for (long long i = std::max(first, accBase); i <= last; ++i) {
+                  const double offset = i - centre;
+                  const double w = HannHalf(offset, hop);
+                  const double source = centre + offset * formant - ws;
+                  const auto s0 = static_cast<long long>(std::floor(source));
+                  if (s0 < 0 || s0 + 1 >= static_cast<long long>(length))
+                     continue;
+                  const double frac = source - s0;
+                  const double a = x[c][s0] - periodic[s0];
+                  const double b = x[c][s0 + 1] - periodic[s0 + 1];
+                  rest[c][i - accBase] += float(w * (a + (b - a) * frac));
+               }
+            }
+         }
+
+         // The voiced grains whose centres fall in this chunk's core; the
+         // state goes on from chunk to chunk
+         if (marks.empty())
+            continue;
+         double outTime = this->outTime;
+         bool inVoicing = this->inVoicing;
+         const auto absolute = [&](size_t k) {
+            return double(marks[k].position + ws);
+         };
+         while (outTime < end) {
+            // The mark nearest to outTime
+            size_t nearest = 0;
+            {
+               auto it = std::lower_bound(marks.begin(), marks.end(),
+                  outTime - ws, [](const Mark &m, double t) {
+                     return m.position < t; });
+               nearest = static_cast<size_t>(it - marks.begin());
+               if (nearest >= marks.size())
+                  nearest = marks.size() - 1;
+               if (nearest > 0 &&
+                   std::abs(absolute(nearest - 1) - outTime) <
+                      std::abs(absolute(nearest) - outTime))
+                  --nearest;
+            }
+            const auto &mark = marks[nearest];
+            if (!mark.voiced) {
+               outTime = std::max(outTime + 1.0,
+                  nearest + 1 < marks.size() ? absolute(nearest + 1)
+                                             : double(end));
+               inVoicing = false;
+               continue;
+            }
+            if (!inVoicing) {
+               outTime = std::max(absolute(nearest), double(start) - 1);
+               inVoicing = true;
+            }
+            double leftIn, rightIn;
+            GrainExtent(marks, nearest, leftIn, rightIn);
+            const double spacing =
+               (nearest + 1 < marks.size() && marks[nearest + 1].voiced)
+                  ? double(marks[nearest + 1].position - mark.position)
+                  : mark.period;
+            const double leftOut = leftIn / formant;
+            const double rightOut = rightIn / formant;
+            const double centre = outTime;
+            const auto first = static_cast<long long>(std::ceil(centre - leftOut));
+            const auto last = static_cast<long long>(std::floor(centre + rightOut));
+            for (long long i = std::max(first, accBase); i <= last; ++i) {
+               const double offset = i - centre;
+               const double w =
+                  HannHalf(offset, offset < 0 ? leftOut : rightOut);
+               const double source = mark.position + offset * formant;
+               const auto s0 = static_cast<long long>(std::floor(source));
+               if (s0 < 0 || s0 + 1 >= static_cast<long long>(length))
+                  continue;
+               const double frac = source - s0;
+               acc[i - accBase] += float(w *
+                  (periodic[s0] + (periodic[s0 + 1] - periodic[s0]) * frac));
+               if (c == 0)
+                  weights[i - accBase] += float(w);
+            }
+            outTime += spacing / alpha;
+         }
+         if (c + 1 == nCh) {
+            this->outTime = outTime;
+            this->inVoicing = inVoicing;
+         }
+      }
+      if (marks.empty()) {
+         outTime = std::max(outTime, double(end));
+         inVoicing = false;
+      }
+      processed = end;
+
+      // Keep the input still needed for the next window
+      const long long keep = std::max<long long>(0, end - context) - inBase;
+      if (keep > 65536) {
+         for (auto &channel : input)
+            channel.erase(channel.begin(), channel.begin() + keep);
+         inBase += keep;
+      }
+   }
+
+   const double rate;
+   const size_t nCh;
+   Pull pull;
+   Settings settings;
+   const long long core;
+   const long long context;
+   const long long reach;
+
+   std::vector<std::vector<float>> input;
+   long long inBase{ 0 };
+   std::vector<std::vector<float>> voiced, rest;
+   std::vector<float> weights;
+   long long accBase{ 0 };
+   long long processed{ 0 };
+   long long emitted{ 0 };
+   double outTime{ 0 };
+   bool inVoicing{ false };
+   double runningMaxEnergy{ 0 };
+   std::vector<std::vector<float>> pullBuffers;
+   // Loudness over about three seconds
+   const double powerDecay{ std::exp(-1.0 / (3.0 * rate)) };
+   double inPower{ 0 };
+   double outPower{ 0 };
+   double lastGain{ 1.0 };
+};
+
+Stream::Stream(double sampleRate, size_t numChannels, Pull pull,
+   const Settings &settings)
+   : mImpl{ std::make_unique<Impl>(
+        sampleRate, numChannels, std::move(pull), settings) }
+{}
+
+Stream::~Stream() = default;
+
+void Stream::SetPitchRatio(double ratio)
+{
+   if (ratio > 0)
+      mImpl->settings.pitchRatio = ratio;
+}
+
+void Stream::SetFormantRatio(double ratio)
+{
+   if (ratio >= 0.5)
+      mImpl->settings.formantRatio = ratio;
+}
+
+void Stream::Produce(float *const *output, size_t count)
+{
+   mImpl->Produce(output, count);
 }
 
 }

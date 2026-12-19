@@ -36,6 +36,8 @@ set( SOURCES
    StaffPadTimeAndPitch.cpp
    StaffPadTimeAndPitch.h
    RubberBandBuild.cpp
+   SpeechPitchShifter.cpp
+   SpeechPitchShifter.h
    TimeAndPitchEngines.cpp
    TimeAndPitchEngines.h
    TimeAndPitchExperimentalSettings.cpp

@@ -16,6 +16,7 @@
 
 #include "PrismaDsp.h"
 #include "PrismaTimeAndPitch.h"
+#include "SpeechPitchShifter.h"
 #include "StaffPadTimeAndPitch.h"
 
 #include "rubberband/RubberBandStretcher.h"
@@ -434,6 +435,72 @@ private:
    double mPosition { 0.0 };
    PullBuffers mPull;
 };
+// ------------------------------------------------------------------ Speech
+
+class SpeechTimeAndPitch final : public TimeAndPitchInterface
+{
+public:
+   SpeechTimeAndPitch(
+      int sampleRate, size_t numChannels, TimeAndPitchSource& source,
+      const Parameters& parameters)
+       : mParameters { parameters }
+   {
+      SpeechPitchShifter::Settings settings;
+      settings.pitchRatio = parameters.pitchRatio;
+      settings.formantRatio = std::max(0.5, parameters.formantFactor);
+      mStream = std::make_unique<SpeechPitchShifter::Stream>(
+         sampleRate, numChannels,
+         [&source](float* const* buffers, size_t count) {
+            source.Pull(buffers, count);
+         },
+         settings);
+      // A stretch as well: Prisma after the speech method (pitch 1)
+      if (!IsPassThroughMode(parameters.timeRatio))
+      {
+         Parameters stretch;
+         stretch.timeRatio = parameters.timeRatio;
+         mStretch = std::make_unique<PrismaTimeAndPitch>(
+            sampleRate, numChannels, mStreamSource, stretch);
+      }
+   }
+
+   void GetSamples(float* const* output, size_t count) override
+   {
+      if (mStretch)
+         mStretch->GetSamples(output, count);
+      else
+         mStream->Produce(output, count);
+   }
+
+   void OnCentShiftChange(int cents) override
+   {
+      mParameters.pitchRatio = std::pow(2.0, cents / 1200.0);
+      mStream->SetPitchRatio(mParameters.pitchRatio);
+   }
+
+   void OnFormantPreservationChange(bool) override
+   {
+   }
+
+private:
+   struct StreamSource final : TimeAndPitchSource
+   {
+      explicit StreamSource(SpeechTimeAndPitch& owner)
+          : owner { owner }
+      {
+      }
+      void Pull(float* const* buffers, size_t count) override
+      {
+         owner.mStream->Produce(buffers, count);
+      }
+      SpeechTimeAndPitch& owner;
+   };
+
+   Parameters mParameters;
+   std::unique_ptr<SpeechPitchShifter::Stream> mStream;
+   StreamSource mStreamSource { *this };
+   std::unique_ptr<PrismaTimeAndPitch> mStretch;
+};
 } // namespace
 
 std::unique_ptr<TimeAndPitchInterface> CreateTimeAndPitch(
@@ -468,6 +535,11 @@ std::unique_ptr<TimeAndPitchInterface> CreateTimeAndPitch(
 #endif
    case StretchEngine::AudacityVoice:
       return std::make_unique<StaffPadTimeAndPitch>(
+         sampleRate, numChannels, source, parameters);
+   case StretchEngine::Speech:
+      if (passThrough)
+         break;
+      return std::make_unique<SpeechTimeAndPitch>(
          sampleRate, numChannels, source, parameters);
    case StretchEngine::Varispeed:
       if (parameters.pitchRatio == 1.0)

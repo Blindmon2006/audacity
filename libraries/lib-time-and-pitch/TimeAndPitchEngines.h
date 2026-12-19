@@ -33,8 +33,11 @@ enum class StretchEngine : int
    AudacityVoice = 5,
    //! Resampling: the pitch follows the speed (Change Speed)
    Varispeed = 6,
+   //! The speech method (PSOLA), for one voice; its formants stay, and
+   //! the formant factor moves them
+   Speech = 7,
 };
-constexpr int NumStretchEngines = 7;
+constexpr int NumStretchEngines = 8;
 
 //! @return a method for the given engine; Prisma if that one is not
 //! available here

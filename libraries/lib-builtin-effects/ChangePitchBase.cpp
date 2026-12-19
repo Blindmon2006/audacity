@@ -187,6 +187,9 @@ bool ChangePitchBase::ProcessAsClipPitch()
    const bool shift = mFormantSemitones != 0.0;
    int engine = ClipPropertyEffects::LiveEngine(mUseSBSMS, mEngine);
    bool preserve = false;
+   // Formant shift to add to the clips
+   double formantShift = mFormantSemitones;
+   const int speech = static_cast<int>(StretchEngine::Speech);
    if (engine < 0)
       return false; // SBSMS
    if (mUseSBSMS)
@@ -205,7 +208,8 @@ bool ChangePitchBase::ProcessAsClipPitch()
          break;
       case Formants::Speech:
       default:
-         return false; // not live yet
+         engine = speech;
+         break;
       }
    }
    else
@@ -219,7 +223,13 @@ bool ChangePitchBase::ProcessAsClipPitch()
             shift ? StretchEngine::Prisma : StretchEngine::AudacityVoice);
       }
       else if (formants != Formants::Off || shift)
-         return false; // the speech method, not live yet
+      {
+         // The speech method; "Off" with a formant shift: the formants
+         // follow the pitch, and the shift comes on top
+         engine = speech;
+         if (formants == Formants::Off)
+            formantShift += m_dSemitonesChange;
+      }
    }
 
    // Rubber Band R2 cannot shift formants separately; R3 can
@@ -257,7 +267,7 @@ bool ChangePitchBase::ProcessAsClipPitch()
                   preserve ? PitchAndSpeedPreset::OptimizeForVoice :
                              PitchAndSpeedPreset::Default);
                clip.SetFormantSemitones(
-                  clip.GetFormantSemitones() + mFormantSemitones);
+                  clip.GetFormantSemitones() + formantShift);
             });
          return true;
       });

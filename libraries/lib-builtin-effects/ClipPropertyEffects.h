@@ -40,6 +40,11 @@ BUILTIN_EFFECTS_API bool AllClipsIn(const TrackList* tracks, double t0,
 BUILTIN_EFFECTS_API void EditRegion(WaveTrack& track, double t0, double t1,
    double factor, const std::function<void(WaveClip&)>& change);
 
+//! Clips sped up more than tenfold cannot be played live (too much audio
+//! to read and compute in time): renders those clips of the track in
+//! [t0, t1), with progress; cancelling throws
+BUILTIN_EFFECTS_API void RenderTooFast(WaveTrack& track, double t0, double t1);
+
 //! The live method (StretchEngine) for a method of the effects
 //! (PitchShiftEngines::Engine) with high quality stretching, or Audacity's
 //! simple method without; -1 for SBSMS (not live)

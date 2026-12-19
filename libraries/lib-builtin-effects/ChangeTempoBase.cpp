@@ -155,6 +155,8 @@ bool ChangeTempoBase::ProcessAsClipStretch(
          ClipPropertyEffects::EditRegion(
             track, mT0, mT1, factor,
             [&](WaveClip& clip) { clip.SetStretchEngine(engine); });
+         ClipPropertyEffects::RenderTooFast(
+            track, mT0, mT0 + (mT1 - mT0) * factor);
          return true;
       });
 }

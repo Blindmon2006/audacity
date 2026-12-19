@@ -13,11 +13,13 @@
 #include "BasicUI.h"
 #include "PitchShiftEngines.h"
 #include "TimeAndPitchEngines.h"
+#include "TimeStretching.h"
 #include "Track.h"
 #include "WaveClip.h"
 #include "WaveTrack.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace ClipPropertyEffects
 {
@@ -80,6 +82,22 @@ void EditRegion(WaveTrack& track, double t0, double t1, double factor,
          change(*clip);
       }
    }
+}
+
+void RenderTooFast(WaveTrack& track, double t0, double t1)
+{
+   constexpr double minLiveTimeRatio = 0.1;
+   std::vector<std::pair<double, double>> extents;
+   for (const auto&& clip : track.Intervals())
+      if (clip->GetPlayStartTime() < t1 && clip->GetPlayEndTime() > t0 &&
+          clip->GetStretchRatio() < minLiveTimeRatio)
+         extents.emplace_back(clip->GetPlayStartTime(), clip->GetPlayEndTime());
+   for (const auto& extent : extents)
+      TimeStretching::WithClipRenderingProgress(
+         [&](const ProgressReporter& progress) {
+            track.ApplyPitchAndSpeed(extent, progress);
+         },
+         XO("Rendering clips sped up more than tenfold"));
 }
 
 int LiveEngine(bool highQuality, int engine)
