@@ -19,6 +19,7 @@
 #include "WaveTrack.h"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace ClipPropertyEffects
@@ -98,6 +99,38 @@ void RenderTooFast(WaveTrack& track, double t0, double t1)
             track.ApplyPitchAndSpeed(extent, progress);
          },
          XO("Rendering clips sped up more than tenfold"));
+}
+
+int VarispeedCents(const WaveClip& clip)
+{
+   return static_cast<int>(
+      std::lround(-1200.0 * std::log2(clip.GetStretchRatio())));
+}
+
+bool CanLeaveVarispeed(const WaveClip& clip, int extraCents)
+{
+   if (clip.GetStretchEngine() != static_cast<int>(StretchEngine::Varispeed) ||
+       !clip.HasPitchOrSpeed())
+      return true;
+   const int cents = clip.GetCentShift() + VarispeedCents(clip) + extraCents;
+   return !clip.HasGlide() && clip.GetFormantSemitones() == 0.0 &&
+          cents >= TimeAndPitchInterface::MinCents &&
+          cents <= TimeAndPitchInterface::MaxCents;
+}
+
+void RenderVarispeedThatMustStay(WaveTrack& track, double t0, double t1)
+{
+   std::vector<std::pair<double, double>> extents;
+   for (const auto&& clip : track.Intervals())
+      if (clip->GetPlayStartTime() < t1 && clip->GetPlayEndTime() > t0 &&
+          !CanLeaveVarispeed(*clip, 0))
+         extents.emplace_back(std::max(t0, clip->GetPlayStartTime()),
+            std::min(t1, clip->GetPlayEndTime()));
+   for (const auto& extent : extents)
+      TimeStretching::WithClipRenderingProgress(
+         [&](const ProgressReporter& progress) {
+            track.ApplyPitchAndSpeed(extent, progress);
+         });
 }
 
 int LiveEngine(bool highQuality, int engine)

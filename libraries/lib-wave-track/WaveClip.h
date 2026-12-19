@@ -403,9 +403,14 @@ public:
    double GetFormantSemitones() const override { return mFormantSemitones; }
 
    //! Audacity-DAW: sliding stretch kept with the clip
-   const ClipGlide& GetGlide() const { return mGlide; }
-   void SetGlide(const ClipGlide& glide) { mGlide = glide; }
-   bool HasGlide() const override { return mGlide.active; }
+   //! Stages, applied one after the other (see ClipGlide.h)
+   const std::vector<ClipGlide>& GetGlides() const { return mGlides; }
+   void SetGlides(std::vector<ClipGlide> glides) { mGlides = std::move(glides); }
+   void AddGlide(const ClipGlide& glide) { mGlides.push_back(glide); }
+   bool HasGlide() const override { return !mGlides.empty(); }
+   //! For adding a stage: the time of the last stage's output, at the
+   //! visible start and end (play time = (t - start) / scale)
+   void GlideOutputSpan(double& start, double& end) const;
    void GlideAt(double time, double& timeRatio, double& pitchRatio,
       double& formantFactor) const override;
    double PlayTimeToVisibleSample(double time) const override;
@@ -1015,7 +1020,7 @@ private:
    bool mWarpExcluded { false };
    int mStretchEngine { 0 };
    double mFormantSemitones { 0.0 };
-   ClipGlide mGlide;
+   std::vector<ClipGlide> mGlides;
 
    // Used in GetStretchRatio which computes the factor, by which the sample
    // interval is multiplied, to get a realtime duration.

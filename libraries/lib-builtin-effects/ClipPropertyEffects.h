@@ -45,6 +45,19 @@ BUILTIN_EFFECTS_API void EditRegion(WaveTrack& track, double t0, double t1,
 //! [t0, t1), with progress; cancelling throws
 BUILTIN_EFFECTS_API void RenderTooFast(WaveTrack& track, double t0, double t1);
 
+//! A clip played by resampling (Change Speed) has the pitch of its speed;
+//! with another method that needs this pitch shift in cents
+BUILTIN_EFFECTS_API int VarispeedCents(const WaveClip& clip);
+
+//! Whether a clip played by resampling can keep its sound with another
+//! method plus extraCents (no glides, within the pitch range)
+BUILTIN_EFFECTS_API bool CanLeaveVarispeed(const WaveClip& clip, int extraCents);
+
+//! Renders the clips played by resampling in [t0, t1) that cannot keep
+//! their sound with another method ("Pre-processing")
+BUILTIN_EFFECTS_API void RenderVarispeedThatMustStay(
+   WaveTrack& track, double t0, double t1);
+
 //! The live method (StretchEngine) for a method of the effects
 //! (PitchShiftEngines::Engine) with high quality stretching, or Audacity's
 //! simple method without; -1 for SBSMS (not live)

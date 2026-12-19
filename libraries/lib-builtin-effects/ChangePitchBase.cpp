@@ -240,11 +240,16 @@ bool ChangePitchBase::ProcessAsClipPitch()
    // Within the range of clip pitch shifts
    if (!ClipPropertyEffects::AllClipsIn(
           inputTracks(), mT0, mT1, [&](const WaveClip& clip) {
+             // Clips played by resampling get the pitch of their speed as
+             // a pitch shift
+             const bool resampled = clip.GetStretchEngine() ==
+                static_cast<int>(StretchEngine::Varispeed) &&
+                clip.HasPitchOrSpeed();
+             if (resampled)
+                return ClipPropertyEffects::CanLeaveVarispeed(clip, cents);
              const int total = clip.GetCentShift() + cents;
              return total >= TimeAndPitchInterface::MinCents &&
-                    total <= TimeAndPitchInterface::MaxCents &&
-                    clip.GetStretchEngine() !=
-                       static_cast<int>(StretchEngine::Varispeed);
+                    total <= TimeAndPitchInterface::MaxCents;
           }))
       return false;
    if (ClipPropertyEffects::RefuseMatchedClips(
@@ -261,6 +266,11 @@ bool ChangePitchBase::ProcessAsClipPitch()
       warper, false, [&](WaveTrack& track, int) {
          ClipPropertyEffects::EditRegion(
             track, mT0, mT1, 1.0, [&](WaveClip& clip) {
+               if (clip.GetStretchEngine() ==
+                      static_cast<int>(StretchEngine::Varispeed) &&
+                   clip.HasPitchOrSpeed())
+                  clip.SetCentShift(clip.GetCentShift() +
+                     ClipPropertyEffects::VarispeedCents(clip));
                clip.SetCentShift(clip.GetCentShift() + cents);
                clip.SetStretchEngine(engine);
                clip.SetPitchAndSpeedPreset(

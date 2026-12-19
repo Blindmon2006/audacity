@@ -25,6 +25,7 @@
 #include "SyncLock.h"
 #include "TimeAndPitchEngines.h"
 #include "TimeWarper.h"
+#include "TimeStretching.h"
 #include "WaveClip.h"
 #include "WaveTrack.h"
 #include <algorithm>
@@ -252,9 +253,11 @@ bool TimeScaleBase::ProcessAsGlide()
    const double delta = outEnd - mT1;
    const bool mustSync = delta != 0;
 
-   // Clips that already have a stretch or pitch in the selection are
-   // rendered first
-   EffectOutputTracks outputs { *mTracks, GetType(), { { mT0, mT1 } }, true };
+   // Clips that already have a stretch, pitch or glide get this glide on top;
+   // only clips played by resampling are computed first for a separate
+   // glide (their pitch comes from resampling)
+   EffectOutputTracks outputs { *mTracks, GetType(), std::nullopt, true };
+   const int varispeed = static_cast<int>(StretchEngine::Varispeed);
    bool good = true;
    outputs.Get().Any().VisitWhile(good,
       [&](auto&& fallthrough) {
@@ -270,6 +273,26 @@ bool TimeScaleBase::ProcessAsGlide()
             if (!track.GetSelected())
                return fallthrough();
             const double eps = 0.5 / track.GetRate();
+            {
+               std::vector<std::pair<double, double>> toRender;
+               for (const auto&& clip : track.Intervals())
+                  if (clip->GetPlayStartTime() < mT1 &&
+                      clip->GetPlayEndTime() > mT0 &&
+                      clip->GetStretchEngine() == varispeed &&
+                      clip->HasPitchOrSpeed() &&
+                      (record ? (clip->GetCentShift() != 0 ||
+                                 clip->GetFormantSemitones() != 0) :
+                                !ClipPropertyEffects::CanLeaveVarispeed(
+                                   *clip, 0)))
+                     toRender.emplace_back(
+                        std::max(mT0, clip->GetPlayStartTime()),
+                        std::min(mT1, clip->GetPlayEndTime()));
+               for (const auto& extent : toRender)
+                  TimeStretching::WithClipRenderingProgress(
+                     [&](const ProgressReporter& progress) {
+                        track.ApplyPitchAndSpeed(extent, progress);
+                     });
+            }
             for (const double t : { mT0, mT1 })
                for (const auto&& clip : track.Intervals())
                   if (clip->GetPlayStartTime() < t - eps &&
@@ -292,28 +315,65 @@ bool TimeScaleBase::ProcessAsGlide()
                   const double ta = glide.TauAt(a);
                   const double tb = glide.TauAt(b);
                   const double rate = clip->GetRate();
+                  // The new stage's input: the clip's audio (first glide;
+                  // through its constant stretch), or the play time of the
+                  // clip with the glides it has
                   ClipGlide own;
                   own.active = true;
-                  own.sourceStart =
-                     clip->TimeToSamples(clip->GetTrimLeft()).as_double() /
-                     rate;
-                  own.sourceEnd = own.sourceStart +
-                     clip->GetVisibleSampleCount().as_double() / rate;
-                  own.rateStart = glide.RateAt(ta);
-                  own.rateEnd = glide.RateAt(tb);
+                  double toInput = 1.0; // play seconds -> input units
+                  if (!clip->HasGlide())
+                  {
+                     own.sourceStart =
+                        clip->TimeToSamples(clip->GetTrimLeft()).as_double() /
+                        rate;
+                     own.sourceEnd = own.sourceStart +
+                        clip->GetVisibleSampleCount().as_double() / rate;
+                     toInput = 1.0 / clip->GetStretchRatio();
+                  }
+                  else
+                  {
+                     double t0, t1;
+                     clip->GlideOutputSpan(t0, t1);
+                     own.inScale = t1 > t0 ? (b - a) / (t1 - t0) : 1.0;
+                     own.sourceStart = own.inScale * t0;
+                     own.sourceEnd = own.inScale * t1;
+                  }
+                  own.rateStart = glide.RateAt(ta) * toInput;
+                  own.rateEnd = glide.RateAt(tb) * toInput;
                   own.centsStart = glide.CentsAt(ta);
                   own.centsEnd = glide.CentsAt(tb);
                   own.formantStart = glide.FormantAt(ta);
                   own.formantEnd = glide.FormantAt(tb);
-                  if (!(own.rateStart + own.rateEnd > 0) || !(tb > ta))
+                  if (!(own.rateStart + own.rateEnd > 0) || !(tb > ta) ||
+                      !(own.sourceEnd > own.sourceStart))
                      continue;
+                  if (record)
+                  {
+                     // Resampling for a clip without other changes (pitch
+                     // follows the speed by itself); otherwise the clip's
+                     // method, with the pitch following this stage
+                     const bool pure = !clip->HasPitchOrSpeed() ||
+                        clip->GetStretchEngine() == varispeed;
+                     own.pitchFollowsRate = true;
+                     if (pure)
+                        clip->SetStretchEngine(varispeed);
+                  }
+                  else
+                  {
+                     // A clip played by resampling keeps the pitch of its
+                     // speed as a pitch shift
+                     if (clip->GetStretchEngine() == varispeed &&
+                         clip->HasPitchOrSpeed())
+                        clip->SetCentShift(clip->GetCentShift() +
+                           ClipPropertyEffects::VarispeedCents(*clip));
+                     clip->SetStretchEngine(engine);
+                     clip->SetPitchAndSpeedPreset(
+                        preserve ? PitchAndSpeedPreset::OptimizeForVoice :
+                                   PitchAndSpeedPreset::Default);
+                  }
                   clip->StretchBy((tb - ta) / (b - a));
                   clip->SetPlayStartTime(mT0 + ta);
-                  clip->SetStretchEngine(engine);
-                  clip->SetPitchAndSpeedPreset(
-                     preserve ? PitchAndSpeedPreset::OptimizeForVoice :
-                                PitchAndSpeedPreset::Default);
-                  clip->SetGlide(own);
+                  clip->AddGlide(own);
                }
             }
             ClipPropertyEffects::RenderTooFast(track, mT0, outEnd);

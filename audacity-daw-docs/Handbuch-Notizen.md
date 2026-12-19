@@ -3,7 +3,7 @@
 Diese Datei sammelt alles, was Audacity-DAW gegenüber Audacity 3.7.9 neu
 macht oder anders macht, mit den Hinweisen und Einschränkungen, die im
 Handbuch erklärt werden müssen. Sie wird mit jeder Testfassung ergänzt.
-Stand: Testfassung 029.
+Stand: Testfassung 030.
 
 Grundsätzlich gilt: Alle neuen Befehle haben kein festes Tastenkürzel.
 Kürzel vergibt man selbst unter Bearbeiten > Einstellungen > Tastatur.
@@ -149,9 +149,11 @@ einzeln besprochen.
     verschieben.
   - Rubber Band R2 kann Formanten nicht getrennt verschieben; bei einer
     Formantverschiebung wird automatisch R3 verwendet.
+- Clips, die per „Geschwindigkeit ändern“ live umgerechnet werden, behalten
+  ihre Tonhöhe als Tonhöhenverschiebung; danach gilt das gewählte Verfahren.
 - Noch mit Wartezeit: SBSMS; Tonhöhenänderungen über eine Oktave in Summe
-  (Grenze für Clips); Tonhöhe auf Clips, die per „Geschwindigkeit ändern“
-  live umgerechnet werden.
+  (Grenze für Clips); umgerechnete Clips, die zusätzlich eine
+  Schallplatten-Gleitdehnung haben.
 
 ### 7.5 Geschwindigkeit ändern
 
@@ -160,14 +162,23 @@ einzeln besprochen.
 - Hat ein Clip schon eine Dehnung oder Tonhöhe, wird die Geschwindigkeit
   als Dehnung plus passende Tonhöhenänderung eingetragen.
 
-### 7.6 Schutz vor zu schnellen Clips
+### 7.6 Begriffe bei der Wartezeit
+
+- **„Vorverarbeitung“**: Audacity rendert Clips mit Tempo-/Tonhöhen-
+  eigenschaften, bevor ein Effekt angewendet wird, der damit nicht umgehen
+  kann (bei Audacity-Effekten wie Normalisieren ganz allgemein; bei den
+  Tempo- und Tonhöhen-Effekten nur noch in den genannten Sonderfällen).
+- **„Clips mit mehr als zehnfacher Geschwindigkeit werden berechnet“**: der
+  Schutz vor zu schnellen Clips (siehe unten).
+
+### 7.7 Schutz vor zu schnellen Clips
 
 - Würde ein Clip durch „Tempo ändern“, „Geschwindigkeit ändern“ oder die
   Gleitdehnung mehr als zehnmal so schnell, wird er gleich beim Anwenden
   berechnet (Fortschrittsanzeige, abbrechbar). Grund: So viel Audio lässt
   sich nicht in Echtzeit lesen und berechnen.
 
-### 7.7 Gleitdehnung
+### 7.8 Gleitdehnung
 
 - Auswahl „Art“:
   - **Tempo und Tonhöhe getrennt:** Tempo am Anfang/Ende (%), Tonhöhe am
@@ -180,9 +191,21 @@ einzeln besprochen.
     Stillstand, z. B. zum Abbremsen wie bei einer Platte). Plattenumdrehungen
     als Beispiel: von 45 auf 33⅓ U/min sind etwa 74 %.
 - Der Verlauf ändert sich gleichmäßig über die Zeit des Ergebnisses.
-- Sofort angewendet (nur SBSMS rechnet noch); geht auch über mehrere Clips
-  und Lücken hinweg. Clips mit vorhandener Dehnung/Tonhöhe in der Auswahl
-  werden vorher gerendert.
+- Sofort angewendet; geht auch über mehrere Clips und Lücken hinweg.
+- Clips, die schon eine Dehnung, Tonhöhe oder Gleitdehnung haben, bekommen
+  die neue Gleitdehnung obendrauf (mehrere Gleitdehnungen nacheinander sind
+  möglich), ohne vorher berechnet zu werden.
+- „Vorverarbeitung“ (Berechnung vorher) gibt es nur noch:
+  - bei SBSMS,
+  - bei getrennter Gleitdehnung auf Clips, die per Geschwindigkeit bzw.
+    Schallplatte live umgerechnet werden und deren Tonhöhe sich nicht als
+    Tonhöhenverschiebung ausdrücken lässt (über eine Oktave, oder mit
+    Schallplatten-Gleitdehnung),
+  - bei Schallplatten-Gleitdehnung auf umgerechneten Clips, die zusätzlich
+    eine Tonhöhen- oder Formantverschiebung haben.
+- Bei Schallplatten-Art auf einem Clip mit tonhöhenerhaltender Dehnung folgt
+  die Tonhöhe der neuen Gleitdehnung, die übrige Dehnung bleibt tonhöhen-
+  erhaltend.
 - Genauigkeit: Prisma, Signalsmith, Sprechstimme und Schallplatte bleiben im
   Timing genau; Rubber Band R3 verrutscht bei gleitender Tonhöhe um bis zu
   etwa 15 ms über mehrere Sekunden.

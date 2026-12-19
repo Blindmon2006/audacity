@@ -14,6 +14,10 @@
   is anchored to the clip's audio (seconds from the start of its sample
   data), so that it stays with the audio when the clip is trimmed.
 
+  Glides applied one after the other are kept as stages: the first is
+  anchored to the clip's audio, each further one to the play time of the
+  clip as it was (inScale * output time of the stage before).
+
 **********************************************************************/
 #pragma once
 
@@ -22,6 +26,7 @@
 #include <locale>
 #include <sstream>
 #include <string>
+#include <vector>
 
 struct ClipGlide
 {
@@ -38,6 +43,11 @@ struct ClipGlide
    //! Formant shift in semitones, at the start and at the end
    double formantStart { 0 };
    double formantEnd { 0 };
+   //! For stages after the first: input = inScale * output time of the
+   //! stage before
+   double inScale { 1 };
+   //! Record mode: the pitch follows this stage's speed
+   bool pitchFollowsRate { false };
 
    bool operator==(const ClipGlide& other) const
    {
@@ -48,7 +58,8 @@ struct ClipGlide
                rateEnd == other.rateEnd && centsStart == other.centsStart &&
                centsEnd == other.centsEnd &&
                formantStart == other.formantStart &&
-               formantEnd == other.formantEnd));
+               formantEnd == other.formantEnd && inScale == other.inScale &&
+               pitchFollowsRate == other.pitchFollowsRate));
    }
    bool operator!=(const ClipGlide& other) const { return !(*this == other); }
 
@@ -109,10 +120,35 @@ struct ClipGlide
       std::ostringstream out;
       out.imbue(std::locale::classic());
       out.precision(15);
-      out << "v1|" << sourceStart << '|' << sourceEnd << '|' << rateStart
+      out << "v2|" << sourceStart << '|' << sourceEnd << '|' << rateStart
           << '|' << rateEnd << '|' << centsStart << '|' << centsEnd << '|'
-          << formantStart << '|' << formantEnd;
+          << formantStart << '|' << formantEnd << '|' << inScale << '|'
+          << (pitchFollowsRate ? 1 : 0);
       return out.str();
+   }
+
+   //! Stages, separated by ';'
+   static std::string EncodeStages(const std::vector<ClipGlide>& stages)
+   {
+      std::string result;
+      for (const auto& stage : stages)
+      {
+         if (!result.empty())
+            result += ';';
+         result += stage.Encode();
+      }
+      return result;
+   }
+
+   static std::vector<ClipGlide> DecodeStages(const std::string& text)
+   {
+      std::vector<ClipGlide> stages;
+      std::istringstream in { text };
+      std::string item;
+      while (std::getline(in, item, ';'))
+         if (auto stage = Decode(item); stage.active)
+            stages.push_back(stage);
+      return stages;
    }
 
    static ClipGlide Decode(const std::string& text)
@@ -121,19 +157,23 @@ struct ClipGlide
       std::istringstream in { text };
       in.imbue(std::locale::classic());
       std::string version;
-      if (!std::getline(in, version, '|') || version != "v1")
+      if (!std::getline(in, version, '|') ||
+          (version != "v1" && version != "v2"))
          return glide;
-      double values[8];
-      for (auto& value : values)
+      double values[10] { 0, 0, 1, 1, 0, 0, 0, 0, 1, 0 };
+      const int count = version == "v1" ? 8 : 10;
+      for (int i = 0; i < count; ++i)
       {
          std::string item;
          if (!std::getline(in, item, '|'))
             return glide;
          std::istringstream number { item };
          number.imbue(std::locale::classic());
-         if (!(number >> value))
+         if (!(number >> values[i]))
             return glide;
       }
+      glide.inScale = values[8] > 0 ? values[8] : 1.0;
+      glide.pitchFollowsRate = values[9] != 0;
       glide.sourceStart = values[0];
       glide.sourceEnd = values[1];
       glide.rateStart = values[2];

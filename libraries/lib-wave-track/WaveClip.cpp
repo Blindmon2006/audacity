@@ -248,7 +248,7 @@ WaveClip::WaveClip(
    , mWarpExcluded { orig.mWarpExcluded }
    , mStretchEngine { orig.mStretchEngine }
    , mFormantSemitones { orig.mFormantSemitones }
-   , mGlide { orig.mGlide }
+   , mGlides { orig.mGlides }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -297,7 +297,7 @@ WaveClip::WaveClip(
    , mWarpExcluded { orig.mWarpExcluded }
    , mStretchEngine { orig.mStretchEngine }
    , mFormantSemitones { orig.mFormantSemitones }
-   , mGlide { orig.mGlide }
+   , mGlides { orig.mGlides }
    , mPitchAndSpeedPreset { orig.mPitchAndSpeedPreset }
    , mClipStretchRatio { orig.mClipStretchRatio }
    , mRawAudioTempo { orig.mRawAudioTempo }
@@ -692,14 +692,14 @@ bool WaveClip::HasEqualPitchAndSpeed(const WaveClip& other) const
           GetCentShift() == other.GetCentShift() &&
           // Audacity-DAW
           mFormantSemitones == other.mFormantSemitones &&
-          mGlide == other.mGlide &&
+          mGlides == other.mGlides &&
           (!HasPitchOrSpeed() || mStretchEngine == other.mStretchEngine);
 }
 
 bool WaveClip::HasPitchOrSpeed() const
 {
    return !StretchRatioEquals(1.0) || GetCentShift() != 0 ||
-          mFormantSemitones != 0.0 || mGlide.active;
+          mFormantSemitones != 0.0 || !mGlides.empty();
 }
 
 bool WaveClip::StretchRatioEquals(double value) const
@@ -1084,7 +1084,7 @@ bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList &a
          else if (attr == Glide_attr)
          {
             if (value.IsStringView())
-               mGlide = ClipGlide::Decode(
+               mGlides = ClipGlide::DecodeStages(
                   wxString(value.ToWString()).ToStdString(wxConvUTF8));
          }
          else if (attr == FormantShift_attr)
@@ -1202,8 +1202,9 @@ void WaveClip::WriteXML(size_t ii, XMLWriter &xmlFile) const
       xmlFile.WriteAttr(StretchEngine_attr, mStretchEngine);
    if (mFormantSemitones != 0.0)
       xmlFile.WriteAttr(FormantShift_attr, mFormantSemitones);
-   if (mGlide.active)
-      xmlFile.WriteAttr(Glide_attr, wxString::FromUTF8(mGlide.Encode()));
+   if (!mGlides.empty())
+      xmlFile.WriteAttr(
+         Glide_attr, wxString::FromUTF8(ClipGlide::EncodeStages(mGlides)));
    Attachments::ForEach([&](const WaveClipListener &listener){
       listener.WriteXMLAttributes(xmlFile);
    });
@@ -1242,7 +1243,7 @@ bool WaveClip::Paste(double t0, const WaveClip& o)
       mCentShift = other.mCentShift;
       mStretchEngine = other.mStretchEngine;
       mFormantSemitones = other.mFormantSemitones;
-      mGlide = other.mGlide;
+      mGlides = other.mGlides;
       mClipEffects = other.mClipEffects;
       mClipStretchRatio = other.mClipStretchRatio;
       mRawAudioTempo = other.mRawAudioTempo;
@@ -2217,53 +2218,116 @@ WaveClip::Transaction::~Transaction()
 // Audacity-DAW: sliding stretch
 namespace
 {
+//! From a position in the clip's audio (seconds) to the output time of the
+//! last stage
+double Forward(const std::vector<ClipGlide>& stages, double source)
+{
+   double x = source;
+   double tau = 0;
+   for (size_t i = 0; i < stages.size(); ++i)
+   {
+      if (i > 0)
+         x = stages[i].inScale * tau;
+      tau = stages[i].TauAt(x);
+   }
+   return tau;
+}
+
 struct GlideSpan
 {
    double visibleStart; //!< seconds of the clip's audio
-   double tau0;         //!< glide time at the visible start
-   double k;            //!< glide time per play time
+   double tau0;         //!< last stage's time at the visible start
+   double k;            //!< last stage's time per play time
 };
 
 GlideSpan SpanOf(const WaveClip& clip)
 {
-   const auto& glide = clip.GetGlide();
+   const auto& stages = clip.GetGlides();
    const double rate = clip.GetRate();
    const double v0 =
       clip.TimeToSamples(clip.GetTrimLeft()).as_double() / rate;
    const double v1 = v0 + clip.GetVisibleSampleCount().as_double() / rate;
-   const double tau0 = glide.TauAt(v0);
-   const double tau1 = glide.TauAt(v1);
+   const double tau0 = Forward(stages, v0);
+   const double tau1 = Forward(stages, v1);
    const double play = clip.GetPlayEndTime() - clip.GetPlayStartTime();
    return { v0, tau0, play > 0 ? (tau1 - tau0) / play : 1.0 };
 }
+
+//! Back from the last stage's time to the clip's audio: the source position,
+//! the source seconds per last-stage second, and the pitch and formants
+struct GlidePoint
+{
+   double source;
+   double rate;
+   double pitchFollow; //!< product of the record stages' speeds
+   double cents;
+   double formants;
+};
+
+GlidePoint Backward(const std::vector<ClipGlide>& stages, double tau)
+{
+   GlidePoint point { 0, 1, 1, 0, 0 };
+   for (size_t i = stages.size(); i-- > 0;)
+   {
+      const auto& stage = stages[i];
+      const double r = stage.RateAt(tau);
+      point.rate *= r;
+      if (stage.pitchFollowsRate)
+         point.pitchFollow *= r;
+      point.cents += stage.CentsAt(tau);
+      point.formants += stage.FormantAt(tau);
+      const double x = stage.SourceAt(tau);
+      if (i == 0)
+         point.source = x;
+      else
+      {
+         tau = x / stage.inScale;
+         point.rate /= stage.inScale;
+      }
+   }
+   return point;
+}
+
+constexpr int VarispeedEngine = 6; // StretchEngine::Varispeed
 } // namespace
+
+void WaveClip::GlideOutputSpan(double& start, double& end) const
+{
+   const double rate = GetRate();
+   const double v0 = TimeToSamples(GetTrimLeft()).as_double() / rate;
+   const double v1 = v0 + GetVisibleSampleCount().as_double() / rate;
+   start = Forward(mGlides, v0);
+   end = Forward(mGlides, v1);
+}
 
 void WaveClip::GlideAt(double time, double& timeRatio, double& pitchRatio,
    double& formantFactor) const
 {
-   if (!mGlide.active)
+   if (mGlides.empty())
       return ClipInterface::GlideAt(time, timeRatio, pitchRatio, formantFactor);
    const auto span = SpanOf(*this);
-   const double tau = span.tau0 + span.k * std::max(0.0, time);
-   const double rate = std::max(1e-3, span.k * mGlide.RateAt(tau));
+   const auto point = Backward(mGlides, span.tau0 + span.k * std::max(0.0, time));
+   const double rate = std::max(1e-3, span.k * point.rate);
    timeRatio = 1.0 / rate;
-   pitchRatio = std::pow(2., (GetCentShift() + mGlide.CentsAt(tau)) / 1200.);
-   formantFactor =
-      std::pow(2., (mFormantSemitones + mGlide.FormantAt(tau)) / 12.);
+   // Resampling makes the pitch follow the speed by itself
+   const double follow =
+      mStretchEngine == VarispeedEngine ? 1.0 : point.pitchFollow;
+   pitchRatio = follow * std::pow(2., (GetCentShift() + point.cents) / 1200.);
+   formantFactor = std::pow(2., (mFormantSemitones + point.formants) / 12.);
 }
 
 double WaveClip::PlayTimeToVisibleSample(double time) const
 {
-   if (!mGlide.active)
+   if (mGlides.empty())
       return ClipInterface::PlayTimeToVisibleSample(time);
    const auto span = SpanOf(*this);
-   const double tau = span.tau0 + span.k * std::max(0.0, time);
-   return (mGlide.SourceAt(tau) - span.visibleStart) * GetRate();
+   const auto point = Backward(mGlides, span.tau0 + span.k * std::max(0.0, time));
+   return (point.source - span.visibleStart) * GetRate();
 }
 
 std::vector<std::pair<double, double>> WaveClip::GetTimeRatioSchedule() const
 {
-   if (!mGlide.active)
+   if (mGlides.empty())
       return ClipInterface::GetTimeRatioSchedule();
    // The time ratio along the audio, in steps of 256 samples
    const auto span = SpanOf(*this);
@@ -2272,16 +2336,16 @@ std::vector<std::pair<double, double>> WaveClip::GetTimeRatioSchedule() const
    std::vector<std::pair<double, double>> schedule;
    for (double n = 0; n < count; n += 256)
    {
-      const double tau = mGlide.TauAt(span.visibleStart + n / rate);
-      schedule.emplace_back(
-         n, 1.0 / std::max(1e-3, span.k * mGlide.RateAt(tau)));
+      const double tau = Forward(mGlides, span.visibleStart + n / rate);
+      const auto point = Backward(mGlides, tau);
+      schedule.emplace_back(n, 1.0 / std::max(1e-3, span.k * point.rate));
    }
    return schedule;
 }
 
 std::vector<std::pair<double, double>> WaveClip::GetPitchSchedule() const
 {
-   if (!mGlide.active)
+   if (mGlides.empty())
       return {};
    const auto span = SpanOf(*this);
    const double rate = GetRate();
@@ -2289,9 +2353,12 @@ std::vector<std::pair<double, double>> WaveClip::GetPitchSchedule() const
    std::vector<std::pair<double, double>> schedule;
    for (double n = 0; n < count; n += 256)
    {
-      const double tau = mGlide.TauAt(span.visibleStart + n / rate);
-      schedule.emplace_back(
-         n, std::pow(2., (GetCentShift() + mGlide.CentsAt(tau)) / 1200.));
+      const double tau = Forward(mGlides, span.visibleStart + n / rate);
+      const auto point = Backward(mGlides, tau);
+      const double follow =
+         mStretchEngine == VarispeedEngine ? 1.0 : point.pitchFollow;
+      schedule.emplace_back(n,
+         follow * std::pow(2., (GetCentShift() + point.cents) / 1200.));
    }
    return schedule;
 }

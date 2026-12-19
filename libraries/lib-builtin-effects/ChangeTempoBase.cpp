@@ -4,6 +4,8 @@
 #include "BasicUI.h"
 #include "ClipPropertyEffects.h"
 #include "PitchShiftEngines.h"
+#include "TimeAndPitchEngines.h"
+#include <cmath>
 #include "WaveClip.h"
 #include "WaveTrack.h"
 #include <algorithm>
@@ -152,9 +154,20 @@ bool ChangeTempoBase::ProcessAsClipStretch(
       return false;
    return ProcessTracksWithTimeWarper(
       warper, false, [&](WaveTrack& track, int) {
+         // Clips played by resampling keep their pitch as a pitch shift
+         const int varispeed = static_cast<int>(StretchEngine::Varispeed);
+         ClipPropertyEffects::RenderVarispeedThatMustStay(track, mT0, mT1);
          ClipPropertyEffects::EditRegion(
-            track, mT0, mT1, factor,
-            [&](WaveClip& clip) { clip.SetStretchEngine(engine); });
+            track, mT0, mT1, factor, [&](WaveClip& clip) {
+               if (clip.GetStretchEngine() == varispeed && engine != varispeed)
+               {
+                  // (already stretched by factor here)
+                  const double before = clip.GetStretchRatio() / factor;
+                  clip.SetCentShift(clip.GetCentShift() + static_cast<int>(
+                     std::lround(-1200.0 * std::log2(before))));
+               }
+               clip.SetStretchEngine(engine);
+            });
          ClipPropertyEffects::RenderTooFast(
             track, mT0, mT0 + (mT1 - mT0) * factor);
          return true;
